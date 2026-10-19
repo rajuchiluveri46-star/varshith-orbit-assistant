@@ -18,6 +18,13 @@ export class AINotConnectedError extends Error {
   }
 }
 
+export class AIRequestError extends Error {}
+
+export function getAIErrorMessage(error: unknown): string {
+  if (error instanceof AINotConnectedError || error instanceof AIRequestError) return error.message;
+  return "Could not connect to the AI service. Check your connection and try again.";
+}
+
 export async function askAI(history: ChatMessage[]): Promise<string> {
   const messages = history
     .filter((m) => m.role !== "system")
@@ -25,5 +32,5 @@ export async function askAI(history: ChatMessage[]): Promise<string> {
   const r = await askGemini({ data: { messages } });
   if (r.ok) return r.text;
   if (r.code === "not_configured") throw new AINotConnectedError(r.error);
-  throw new Error(r.error);
+  throw new AIRequestError(r.error);
 }
