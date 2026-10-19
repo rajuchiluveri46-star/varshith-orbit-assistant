@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2 } from "lucide-react";
-import { askAI, AINotConnectedError, AI_CONNECTED, type ChatMessage } from "@/lib/ai";
+import { askAI, AINotConnectedError, type ChatMessage } from "@/lib/ai";
+import { getAIStatus } from "@/lib/gemini.functions";
 import { getRecognition, speak, stopSpeaking, ttsSupported } from "@/lib/speech";
 
 export const Route = createFileRoute("/")({
@@ -50,6 +51,9 @@ function Home() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const recRef = useRef<ReturnType<typeof getRecognition>>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const [aiReady, setAiReady] = useState<boolean | null>(null);
+  const AI_CONNECTED = aiReady === true;
+  useEffect(() => { getAIStatus().then((s) => setAiReady(s.configured)).catch(() => setAiReady(false)); }, []);
 
   // Restore session history (current browser session only)
   useEffect(() => {
@@ -90,7 +94,7 @@ function Home() {
       setMessages((m) => [...m, { id: uid(), role: "assistant", content: reply, createdAt: Date.now() }]);
       if (autoSpeak) say(reply);
     } catch (e) {
-      const msg = e instanceof AINotConnectedError ? e.message : `Something went wrong: ${(e as Error).message}`;
+      const msg = e instanceof AINotConnectedError ? e.message : `(e as Error).message || "Something went wrong."`;
       setMessages((m) => [...m, { id: uid(), role: "system", content: msg, createdAt: Date.now() }]);
     } finally {
       setLoading(false);
@@ -135,7 +139,7 @@ function Home() {
       <header className="flex items-center justify-between">
         <button onClick={clearChat} aria-label="Clear chat" className={iconBtn}><Trash2 className="size-5" /></button>
         <span className={`rounded-full px-3 py-1 text-xs font-semibold tracking-widest glass ${AI_CONNECTED ? "text-primary" : "text-warning"}`}>
-          {AI_CONNECTED ? "● AI ONLINE" : "● AI NOT CONNECTED"}
+          {aiReady === null ? "● CHECKING…" : AI_CONNECTED ? "● GEMINI ONLINE" : "● AI NOT CONNECTED"}
         </span>
         <button onClick={() => setShowSettings(true)} aria-label="Settings" className={iconBtn}><Settings className="size-5" /></button>
       </header>
@@ -153,7 +157,7 @@ function Home() {
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
             <AlertTriangle className="size-6 text-warning" />
-            <p className="max-w-xs text-sm">Interface ready. No AI model is connected yet, so replies will not be generated until one is added.</p>
+            <p className="max-w-xs text-sm">{AI_CONNECTED ? "Gemini is connected. Ask me anything." : "Interface ready. No AI model is connected yet, so replies will not be generated until one is added."}</p>
           </div>
         )}
         {messages.map((m) => (
@@ -222,7 +226,7 @@ function Home() {
             </label>
             <button onClick={() => say("Voice systems online. This is VARSHITH AI.")} className="w-full rounded-full border border-primary/50 py-2 text-primary">Test voice</button>
             <div className="rounded-lg border border-warning/40 bg-muted p-3 text-sm text-warning">
-              AI brain: not connected. The interface, voice input and speech work, but no answers are generated yet.
+              {AI_CONNECTED ? "AI brain: Google Gemini (free tier) connected." : "AI brain: not connected. Add your Gemini key to enable real answers."}
             </div>
           </div>
         </div>
