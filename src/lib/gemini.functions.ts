@@ -25,6 +25,7 @@ export const askGemini = createServerFn({ method: "POST" })
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        signal: AbortSignal.timeout(30000),
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: "You are VARSHITH AI, a helpful, concise personal assistant." }] },
           contents: data.messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
@@ -35,21 +36,23 @@ export const askGemini = createServerFn({ method: "POST" })
     if (!res) return { ok: false, code: "network", error: "Could not reach Google Gemini. Check your connection and try again." };
 
     const json = (await res.json().catch(() => ({}))) as {
-      error?: { message?: string; status?: string };
+      error?: { message?: string; status?: string; details?: { reason?: string }[] };
       candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
     };
 
     if (!res.ok) {
-      console.error("Gemini error", res.status, json.error?.message);
+      // Provider payloads can contain credentials: never log or return them.
       const msg = json.error?.message ?? "";
-      if (res.status === 429) return { ok: false, code: "quota", error: "Gemini free-tier limit reached. Wait a minute (or until tomorrow for the daily limit) and try again. No billing was enabled." };
-      if (res.status === 400 && /API key/i.test(msg)) return { ok: false, code: "bad_key", error: "Your Gemini API key was rejected. Please re-enter a valid key from Google AI Studio." };
-      if (res.status === 403) return { ok: false, code: "denied", error: "Google denied access for this key (the free tier may not be available in your region or project). No billing was enabled." };
-      if (/billing/i.test(msg)) return { ok: false, code: "billing", error: "Google says this request needs billing. VARSHITH AI will not enable billing — stopping here." };
-      return { ok: false, code: "provider", error: `Gemini error (${res.status}). Please try again later.` };
+      const reasons = json.error?.details?.map((d) => d.reason ?? "").join(" ") ?? "";
+      if (/billing/i.test(msg)) return { ok: false, code: "billing", error: "Google requires billing for this request. The connection has stopped; no billing or paid fallback was enabled." };
+      if (/API_KEY_(INVALID|EXPIRED)/i.test(reasons) || /API key.*(invalid|expired|not valid)/i.test(msg) || (res.status === 400 && /API key/i.test(msg)) || res.status === 401) return { ok: false, code: "bad_key", error: "Your Gemini API key is invalid or expired. Replace GOOGLE_API_KEY securely in Project Settings → Secrets with a valid key from Google AI Studio." };
+      if (res.status === 429) return { ok: false, code: "quota", error: "Gemini's free quota is exhausted or unavailable. Try again after your quota resets, or check your free-tier limits in Google AI Studio. No paid fallback was used." };
+      if (res.status === 403) return { ok: false, code: "denied", error: "Google denied permission. Check that the Gemini API is enabled, your key allows it, and the free tier is available in your region. No billing was enabled." };
+      if (res.status === 404) return { ok: false, code: "model", error: "This Gemini model is unavailable for your project. The connection has stopped; no paid model was selected." };
+      return { ok: false, code: "provider", error: "Google Gemini is temporarily unavailable. Please try again later." };
     }
 
     const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim();
-    if (!text) return { ok: false, code: "empty", error: `Gemini returned no answer${json.candidates?.[0]?.finishReason ? ` (${json.candidates[0].finishReason})` : ""}.` };
+    if (!text) return { ok: false, code: "empty", error: "Gemini returned no answer. Try rephrasing your message." };
     return { ok: true, text };
   });

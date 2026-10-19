@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2 } from "lucide-react";
-import { askAI, AINotConnectedError, type ChatMessage } from "@/lib/ai";
+import { askAI, getAIErrorMessage, type ChatMessage } from "@/lib/ai";
 import { getAIStatus } from "@/lib/gemini.functions";
 import { getRecognition, speak, stopSpeaking, ttsSupported } from "@/lib/speech";
 
@@ -94,7 +94,7 @@ function Home() {
       setMessages((m) => [...m, { id: uid(), role: "assistant", content: reply, createdAt: Date.now() }]);
       if (autoSpeak) say(reply);
     } catch (e) {
-      const msg = e instanceof AINotConnectedError ? e.message : `(e as Error).message || "Something went wrong."`;
+      const msg = getAIErrorMessage(e);
       setMessages((m) => [...m, { id: uid(), role: "system", content: msg, createdAt: Date.now() }]);
     } finally {
       setLoading(false);
