@@ -17,7 +17,26 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 describe("safe Gemini failures", () => {
   it("reads the configured key only in the server handler", async () => {
     vi.stubEnv("GOOGLE_API_KEY", "test-only-credential");
-    expect(await getAIStatus()).toEqual({ configured: true, model: "gemini-2.5-flash" });
+    expect(await getAIStatus()).toEqual({ configured: true, model: "gemini-3.1-flash-lite" });
+  });
+
+  it("uses only the pinned free-tier model through Google's generateContent endpoint", async () => {
+    vi.stubEnv("GOOGLE_API_KEY", "test-only-credential");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: "A real provider response" }] } }],
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await askGemini({ data: { messages: [{ role: "user", content: "Hello" }] } });
+    expect(result).toEqual({ ok: true, text: "A real provider response" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent");
+    expect(options.method).toBe("POST");
+    expect(options.headers["x-goog-api-key"]).toBe("test-only-credential");
+    const body = JSON.parse(options.body);
+    expect(body.tools).toBeUndefined();
+    expect(body.cachedContent).toBeUndefined();
+    expect(body.generationConfig.maxOutputTokens).toBe(1024);
   });
 
   it.each([

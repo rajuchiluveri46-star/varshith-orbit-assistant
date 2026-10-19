@@ -1,7 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 
-// Free-tier Gemini model. Change here if Google retires it.
-const MODEL = "gemini-2.5-flash";
+// Pinned stable model: listed by this key and free input/output on Google's
+// standard free tier (verified 2026-10-19). Never fall back to another model.
+const MODEL = "gemini-3.1-flash-lite";
 
 type Msg = { role: "user" | "assistant"; content: string };
 export type GeminiResult = { ok: true; text: string } | { ok: false; code: string; error: string };
@@ -28,6 +29,7 @@ export const askGemini = createServerFn({ method: "POST" })
         signal: AbortSignal.timeout(30000),
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: "You are VARSHITH AI, a helpful, concise personal assistant." }] },
+          generationConfig: { maxOutputTokens: 1024 },
           contents: data.messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
         }),
       },
