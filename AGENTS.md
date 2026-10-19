@@ -12,3 +12,4 @@
 ## Rules
 - AI calls go through `askAI` in src/lib/ai.ts only; swap its body to connect a model, so the UI never changes.
 - Voice uses browser-native Web Speech APIs (src/lib/speech.ts) to stay free and key-less.
+- Gemini is called only from src/lib/gemini.functions.ts (server function); GOOGLE_API_KEY stays server-side.
