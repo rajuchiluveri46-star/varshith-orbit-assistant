@@ -1,11 +1,9 @@
 /**
- * AI "brain" connector for VARSHITH AI.
- *
- * Right now NO real AI model is connected. `askAI` throws an
- * AINotConnectedError so the UI can show an honest message.
- * To connect a model later, replace the body of `askAI` with a real call
- * (ideally through a server function so keys stay secret).
+ * AI "brain" connector for VARSHITH AI — powered by Google Gemini (free tier)
+ * through a secure server function. The API key never reaches the browser.
  */
+import { askGemini } from "./gemini.functions";
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant" | "system";
@@ -14,16 +12,18 @@ export type ChatMessage = {
 };
 
 export class AINotConnectedError extends Error {
-  constructor() {
-    super("No AI model is connected yet. Your message was received, but there is no brain to answer it.");
+  constructor(msg = "No AI model is connected yet.") {
+    super(msg);
     this.name = "AINotConnectedError";
   }
 }
 
-export const AI_CONNECTED = false;
-
-export async function askAI(_history: ChatMessage[]): Promise<string> {
-  // Simulate network latency so loading states are visible, then be honest.
-  await new Promise((r) => setTimeout(r, 600));
-  throw new AINotConnectedError();
+export async function askAI(history: ChatMessage[]): Promise<string> {
+  const messages = history
+    .filter((m) => m.role !== "system")
+    .map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
+  const r = await askGemini({ data: { messages } });
+  if (r.ok) return r.text;
+  if (r.code === "not_configured") throw new AINotConnectedError(r.error);
+  throw new Error(r.error);
 }
