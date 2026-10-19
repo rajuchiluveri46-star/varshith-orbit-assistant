@@ -8,3 +8,7 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
+
+## Rules
+- AI calls go through `askAI` in src/lib/ai.ts only; swap its body to connect a model, so the UI never changes.
+- Voice uses browser-native Web Speech APIs (src/lib/speech.ts) to stay free and key-less.
