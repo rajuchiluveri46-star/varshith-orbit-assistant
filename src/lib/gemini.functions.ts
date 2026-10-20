@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { isVoiceLanguage, languageInstructions } from "./voice-languages";
 
 // Pinned stable model: listed by this key and free input/output on Google's
 // standard free tier (verified 2026-10-19). Never fall back to another model.
@@ -13,13 +14,17 @@ export const getAIStatus = createServerFn({ method: "GET" }).handler(async () =>
 }));
 
 export const askGemini = createServerFn({ method: "POST" })
-  .inputValidator((d: { messages: Msg[] }) => {
+  .inputValidator((d: { messages: Msg[]; language?: string }) => {
     if (!Array.isArray(d?.messages) || d.messages.length === 0) throw new Error("No messages");
-    return { messages: d.messages.slice(-30).map((m) => ({ role: m.role, content: String(m.content).slice(0, 8000) })) };
+    return {
+      messages: d.messages.slice(-30).map((m) => ({ role: m.role, content: String(m.content).slice(0, 8000) })),
+      language: isVoiceLanguage(d.language) ? d.language : "en",
+    };
   })
   .handler(async ({ data }): Promise<GeminiResult> => {
     const key = process.env["GOOGLE_API_KEY"];
     if (!key) return { ok: false, code: "not_configured", error: "No Gemini API key is set yet. Add GOOGLE_API_KEY in Secrets." };
+    const systemText = `You are VARSHITH AI, a helpful, concise, friendly personal assistant. ${languageInstructions(data.language)}`;
 
     let timedOut = false;
     const res = await fetch(
@@ -29,7 +34,7 @@ export const askGemini = createServerFn({ method: "POST" })
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         signal: AbortSignal.timeout(30000),
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: "You are VARSHITH AI, a helpful, concise personal assistant." }] },
+          systemInstruction: { parts: [{ text: systemText }] },
           generationConfig: { maxOutputTokens: 1024 },
           contents: data.messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
         }),
@@ -69,7 +74,7 @@ export const askGemini = createServerFn({ method: "POST" })
 // Native audio has its own pinned model. Text chat remains unchanged.
 export const getVoiceCredential = createServerFn({ method: "POST" })
   .inputValidator((data: { language: string }) => {
-    if (typeof data?.language !== "string") throw new Error("Select a language");
+    if (!isVoiceLanguage(data?.language)) throw new Error("Select a supported language");
     return { language: data.language };
   })
   .handler(async ({ data }) => {
@@ -77,7 +82,7 @@ export const getVoiceCredential = createServerFn({ method: "POST" })
     if (!key) return { ok: false as const, error: "Add GOOGLE_API_KEY securely in Project Settings → Secrets." };
     const { voiceInstructions } = await import("./voice-languages");
     const instructions = voiceInstructions(data.language);
-    const { GoogleGenAI } = await import("@google/genai");
+    const { GoogleGenAI, Modality } = await import("@google/genai");
     try {
       const ai = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: "v1beta" } });
       const token = await ai.authTokens.create({ config: {
@@ -85,7 +90,7 @@ export const getVoiceCredential = createServerFn({ method: "POST" })
         expireTime: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
         newSessionExpireTime: new Date(Date.now() + 60 * 1000).toISOString(),
         liveConnectConstraints: { model: "gemini-3.8-live", config: {
-          responseModalities: ["AUDIO"],
+          responseModalities: [Modality.AUDIO],
           systemInstruction: instructions,
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
           inputAudioTranscription: {}, outputAudioTranscription: {},

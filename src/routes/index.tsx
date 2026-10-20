@@ -5,6 +5,11 @@ import { askAI, getAIErrorMessage, type ChatMessage } from "@/lib/ai";
 import { getAIStatus } from "@/lib/gemini.functions";
 import { getRecognition, speak, stopSpeaking, ttsSupported } from "@/lib/speech";
 import { AboutCreator } from "@/components/AboutCreator";
+import { useGeminiVoice, type VoiceTurn } from "@/hooks/use-gemini-voice";
+import { isVoiceLanguage, languageLocale, voiceLanguages } from "@/lib/voice-languages";
+
+const PREFS_KEY = "varshith-voice-prefs";
+type VoiceMode = "live" | "dictation";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -56,12 +61,24 @@ function Home() {
   const [aiReady, setAiReady] = useState<boolean | null>(null);
   const AI_CONNECTED = aiReady === true;
   useEffect(() => { getAIStatus().then((s) => setAiReady(s.configured)).catch(() => setAiReady(false)); }, []);
+  const [language, setLanguage] = useState("te");
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>("live");
+  const live = useGeminiVoice({
+    language,
+    onTurn: (turn: VoiceTurn) => setMessages((m) => [...m, { id: uid(), role: turn.role, content: turn.text, createdAt: Date.now() }]),
+  });
+  useEffect(() => {
+    if (live.error) setMessages((m) => [...m, { id: uid(), role: "system", content: live.error!, createdAt: Date.now() }]);
+  }, [live.error]);
 
   // Restore session history (current browser session only)
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(SESSION_KEY);
       if (raw) setMessages(JSON.parse(raw));
+      const prefs = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
+      if (isVoiceLanguage(prefs.language)) setLanguage(prefs.language);
+      if (prefs.voiceMode === "live" || prefs.voiceMode === "dictation") setVoiceMode(prefs.voiceMode);
     } catch { /* ignore */ }
     if (ttsSupported()) {
       const load = () => setVoices(window.speechSynthesis.getVoices());
@@ -80,19 +97,24 @@ function Home() {
   const say = (text: string) => {
     if (!ttsSupported()) return flash("Text-to-speech isn't supported in this browser.");
     setSpeaking(true);
-    speak(text, { rate, voiceURI, onEnd: () => setSpeaking(false) });
+    speak(text, { rate, voiceURI, language, onEnd: () => setSpeaking(false) });
+  };
+
+  const savePrefs = (next: { language?: string; voiceMode?: VoiceMode }) => {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify({ language, voiceMode, ...next })); } catch { /* ignore */ }
   };
 
   async function send(text = input) {
     const content = text.trim();
     if (!content || loading) return;
+    if (live.active && live.state !== "connecting") { live.sendText(content); setInput(""); return; }
     const userMsg: ChatMessage = { id: uid(), role: "user", content, createdAt: Date.now() };
     const history = [...messages, userMsg];
     setMessages(history);
     setInput("");
     setLoading(true);
     try {
-      const reply = await askAI(history);
+      const reply = await askAI(history, language);
       setMessages((m) => [...m, { id: uid(), role: "assistant", content: reply, createdAt: Date.now() }]);
       if (autoSpeak) say(reply);
     } catch (e) {
@@ -104,10 +126,19 @@ function Home() {
   }
 
   function toggleMic() {
+    if (live.active) { live.end(); return; }
     if (listening) { recRef.current?.stop(); return; }
+    if (voiceMode === "live" && AI_CONNECTED) {
+      stopSpeaking(); setSpeaking(false);
+      const history = messages
+        .filter((m) => m.role !== "system")
+        .map((m) => ({ role: m.role as VoiceTurn["role"], text: m.content }));
+      void live.start(history);
+      return;
+    }
     const rec = getRecognition();
     if (!rec) return flash("Voice input isn't supported here. Try Chrome on Android.");
-    rec.lang = navigator.language || "en-US";
+    rec.lang = languageLocale(language);
     rec.interimResults = true;
     rec.onresult = (ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => {
       setInput(Array.from(ev.results).map((r) => r[0].transcript).join(""));
@@ -129,11 +160,14 @@ function Home() {
 
   function clearChat() {
     stopSpeaking();
+    live.end();
     setMessages([]);
     sessionStorage.removeItem(SESSION_KEY);
   }
 
-  const coreState = loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : "idle";
+  const liveCore = live.state === "connecting" ? "thinking" : live.state === "paused" ? "idle" : live.state;
+  const coreState = live.active ? liveCore : loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : "idle";
+  const micOn = listening || live.active;
   const iconBtn = "grid size-11 shrink-0 place-items-center rounded-full glass text-primary transition hover:neon-box active:scale-95";
 
   return (
@@ -154,12 +188,12 @@ function Home() {
         <h1 className="mt-4 font-display text-3xl font-black tracking-[0.2em] neon-text sm:text-4xl">VARSHITH AI</h1>
         <p className="mt-1 text-sm tracking-widest text-muted-foreground uppercase">Your Personal AI Assistant</p>
         <p className="mt-1 h-4 text-xs text-primary/80">
-          {coreState === "thinking" ? "Processing…" : coreState === "listening" ? "Listening…" : coreState === "speaking" ? "Speaking…" : ""}
+          {live.state === "connecting" ? "Connecting…" : coreState === "thinking" ? "Processing…" : coreState === "listening" ? "Listening…" : coreState === "speaking" ? "Speaking…" : ""}
         </p>
       </section>
 
       <main className="glass flex-1 space-y-3 overflow-y-auto rounded-2xl p-3">
-        {messages.length === 0 && (
+        {messages.length === 0 && !live.caption && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
             <AlertTriangle className="size-6 text-warning" />
             <p className="max-w-xs text-sm">{AI_CONNECTED ? "Gemini is connected. Ask me anything." : "Interface ready. No AI model is connected yet, so replies will not be generated until one is added."}</p>
@@ -181,6 +215,15 @@ function Home() {
             </div>
           </div>
         ))}
+        {live.caption && (
+          <div className={`flex ${live.caption.role === "user" ? "justify-end" : "justify-start"}`} aria-live="polite">
+            <div className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2 text-base leading-snug opacity-70 ${
+              live.caption.role === "user" ? "rounded-br-sm bg-primary text-primary-foreground neon-box" : "rounded-bl-sm border border-primary/40 bg-muted"
+            }`}>
+              {live.caption.text}
+            </div>
+          </div>
+        )}
         {loading && (
           <div className="flex items-center gap-2 text-sm text-primary"><Loader2 className="size-4 animate-spin" /> Thinking…</div>
         )}
@@ -190,8 +233,8 @@ function Home() {
       {notice && <p role="alert" className="mt-2 rounded-lg border border-destructive/50 bg-muted px-3 py-2 text-sm text-destructive">{notice}</p>}
 
       <form onSubmit={(e) => { e.preventDefault(); send(); }} className="mt-3 flex items-center gap-2">
-        <button type="button" onClick={toggleMic} aria-label={listening ? "Stop listening" : "Speak"} className={`${iconBtn} ${listening ? "neon-box bg-primary text-primary-foreground" : ""}`}>
-          {listening ? <MicOff className="size-5" /> : <Mic className="size-5" />}
+        <button type="button" onClick={toggleMic} aria-label={live.active ? "End voice conversation" : listening ? "Stop listening" : "Speak"} className={`${iconBtn} ${micOn ? "neon-box bg-primary text-primary-foreground" : ""}`}>
+          {micOn ? <MicOff className="size-5" /> : <Mic className="size-5" />}
         </button>
         <input
           value={input}
@@ -214,6 +257,20 @@ function Home() {
               <h2 className="font-display text-lg tracking-widest neon-text">SETTINGS</h2>
               <button onClick={() => setShowSettings(false)} aria-label="Close settings" className={iconBtn}><X className="size-5" /></button>
             </div>
+            <label className="block text-base">
+              Preferred language
+              <select value={language} onChange={(e) => { setLanguage(e.target.value); savePrefs({ language: e.target.value }); }} className="mt-2 w-full rounded-lg border bg-muted p-2 text-foreground">
+                {voiceLanguages.map((l) => <option key={l.code} value={l.code}>{l.label} — {l.name}</option>)}
+              </select>
+              <span className="mt-1 block text-xs text-muted-foreground">VARSHITH replies in the language you speak; this is the default when unclear.</span>
+            </label>
+            <label className="block text-base">
+              Microphone mode
+              <select value={voiceMode} onChange={(e) => { const mode = e.target.value as VoiceMode; setVoiceMode(mode); savePrefs({ voiceMode: mode }); }} className="mt-2 w-full rounded-lg border bg-muted p-2 text-foreground">
+                <option value="live">Live voice conversation (Gemini Live)</option>
+                <option value="dictation">Dictation into the text box</option>
+              </select>
+            </label>
             <label className="flex items-center justify-between text-base">
               Auto-speak replies
               <input type="checkbox" checked={autoSpeak} onChange={(e) => setAutoSpeak(e.target.checked)} className="size-5 accent-primary" />
