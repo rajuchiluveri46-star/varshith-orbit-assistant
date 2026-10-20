@@ -21,6 +21,8 @@ export function useGeminiVoice({ language, onTurn }: Options) {
   const [caption, setCaption] = useState<VoiceTurn | null>(null);
   const session = useRef<Session | null>(null);
   const context = useRef<AudioContext | null>(null);
+  const output = useRef<AudioNode | null>(null);
+  const player = useRef<HTMLAudioElement | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const processor = useRef<ScriptProcessorNode | null>(null);
   const sources = useRef(new Set<AudioBufferSourceNode>());
@@ -71,6 +73,13 @@ export function useGeminiVoice({ language, onTurn }: Options) {
     stream.current?.getTracks().forEach((track) => track.stop());
     stream.current = null;
     silence();
+    if (player.current) {
+      player.current.pause();
+      player.current.srcObject = null;
+      player.current = null;
+    }
+    output.current = null;
+    if (context.current) context.current.onstatechange = null;
     void context.current?.close();
     context.current = null;
     paused.current = false;
@@ -105,6 +114,7 @@ export function useGeminiVoice({ language, onTurn }: Options) {
         const data = part.inlineData?.data;
         const ac = context.current;
         if (!data || !ac || !part.inlineData?.mimeType?.startsWith("audio/pcm")) continue;
+        if (ac.state !== "running") void ac.resume().catch(() => {});
         const binary = atob(data);
         const view = new DataView(new ArrayBuffer(binary.length));
         for (let i = 0; i < binary.length; i++) view.setUint8(i, binary.charCodeAt(i));
@@ -114,7 +124,7 @@ export function useGeminiVoice({ language, onTurn }: Options) {
         for (let i = 0; i < channel.length; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
         const source = ac.createBufferSource();
         source.buffer = buffer;
-        source.connect(ac.destination);
+        source.connect(output.current ?? ac.destination);
         sources.current.add(source);
         const start = Math.max(ac.currentTime + 0.02, nextTime.current);
         source.start(start);
@@ -146,9 +156,34 @@ export function useGeminiVoice({ language, onTurn }: Options) {
         throw new Error(
           "Microphone access requires a supported browser and a secure HTTPS connection. Typing remains available.",
         );
+      // Everything up to the first await runs inside the user's tap, which is what
+      // Android Chrome requires before it lets this page play audio.
       const ac = new AudioContext();
       context.current = ac;
-      await ac.resume();
+      const resumed = ac.resume();
+      // Playing through a media element (instead of straight to Web Audio) keeps replies
+      // audible on Android devices that mute or reroute Web Audio while the mic is open.
+      try {
+        const sink = ac.createMediaStreamDestination();
+        const element = new Audio();
+        element.srcObject = sink.stream;
+        element.setAttribute("playsinline", "");
+        player.current = element;
+        output.current = sink;
+        element.play().catch(() => {
+          if (player.current === element) {
+            output.current = null;
+            player.current = null;
+          }
+        });
+      } catch {
+        output.current = null;
+      }
+      ac.onstatechange = () => {
+        if (active.current && !paused.current && ac.state !== "running" && ac.state !== "closed")
+          void ac.resume().catch(() => {});
+      };
+      await resumed;
       const media = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false,
@@ -158,13 +193,16 @@ export function useGeminiVoice({ language, onTurn }: Options) {
         return;
       }
       stream.current = media;
+      // The permission prompt can suspend audio on Android; resume it again afterwards.
+      if (ac.state !== "running") await ac.resume().catch(() => {});
+      void player.current?.play().catch(() => {});
       const credential = await getVoiceCredential({ data: { language: callLanguage } });
       if (version !== revision.current) return;
       if (!credential.ok) throw new Error(credential.error);
       const { GoogleGenAI } = await import("@google/genai");
       const ai = new GoogleGenAI({
         apiKey: credential.token,
-        httpOptions: { apiVersion: "v1beta" },
+        httpOptions: { apiVersion: "v1alpha" },
       });
       const connected = await ai.live.connect({
         model: credential.model,
@@ -173,11 +211,12 @@ export function useGeminiVoice({ language, onTurn }: Options) {
           onmessage: (msg) => {
             if (version === revision.current) receive(msg);
           },
-          onerror: () => {
+          onerror: (event) => {
             if (version === revision.current) {
               end();
+              const detail = (event as ErrorEvent)?.message;
               setError(
-                "Voice connection failed. No automatic reconnect was made; start a fresh call when access is restored.",
+                `Voice connection failed${detail ? ` (${detail})` : ""}. Check your internet connection, then tap the microphone to start a fresh call.`,
               );
             }
           },
@@ -333,7 +372,11 @@ export function useGeminiVoice({ language, onTurn }: Options) {
 
   useEffect(() => {
     const hide = () => {
-      if (document.hidden) end();
+      if (!document.hidden || !active.current) return;
+      end();
+      setError(
+        "Voice call ended because the app went to the background. Tap the microphone to start again; your chat is kept.",
+      );
     };
     document.addEventListener("visibilitychange", hide);
     return () => {
