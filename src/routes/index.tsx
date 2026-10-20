@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2 } from "lucide-react";
+import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2, Info } from "lucide-react";
 import { askAI, getAIErrorMessage, type ChatMessage } from "@/lib/ai";
 import { getAIStatus } from "@/lib/gemini.functions";
 import { getRecognition, speak, stopSpeaking, ttsSupported } from "@/lib/speech";
+import { AboutCreator } from "@/components/AboutCreator";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -45,6 +46,7 @@ function Home() {
   const [speaking, setSpeaking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAbout, setShowAbout] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [rate, setRate] = useState(1);
   const [voiceURI, setVoiceURI] = useState("");
@@ -136,8 +138,11 @@ function Home() {
 
   return (
     <div className="mx-auto flex h-[100dvh] max-w-2xl flex-col px-3 pb-[max(env(safe-area-inset-bottom),12px)] pt-3">
-      <header className="flex items-center justify-between">
-        <button onClick={clearChat} aria-label="Clear chat" className={iconBtn}><Trash2 className="size-5" /></button>
+      <header className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <button onClick={clearChat} aria-label="Clear chat" className={iconBtn}><Trash2 className="size-5" /></button>
+          <button onClick={() => setShowAbout(true)} aria-label="About the creator" className={iconBtn}><Info className="size-5" /></button>
+        </div>
         <span className={`rounded-full px-3 py-1 text-xs font-semibold tracking-widest glass ${AI_CONNECTED ? "text-primary" : "text-warning"}`}>
           {aiReady === null ? "● CHECKING…" : AI_CONNECTED ? "● GEMINI ONLINE" : "● AI NOT CONNECTED"}
         </span>
@@ -231,6 +236,8 @@ function Home() {
           </div>
         </div>
       )}
+
+      <AboutCreator open={showAbout} onClose={() => setShowAbout(false)} />
     </div>
   );
 }
