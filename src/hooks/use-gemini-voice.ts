@@ -132,7 +132,7 @@ export function useGeminiVoice() {
       const name = failure instanceof Error ? failure.name : '';
       const message = failure instanceof Error ? failure.message : '';
       const safe = /^(Google|Your Google|Add GOOGLE_API_KEY|Could not reach the secure|Microphone access|No microphone|The selected Gemini)/.test(message);
-      setError(name === 'NotAllowedError' ? 'Microphone permission was denied. Allow microphone access in your browser’s site settings, then start a new call.' : name === 'NotFoundError' ? 'No microphone was found. Connect a microphone or use text chat.' : safe ? message : 'Could not start voice. Check microphone access and Google AI Studio free quota. Typing remains available.');
+      setError(name === 'NotAllowedError' ? 'Microphone permission was denied. Allow microphone access for this app in Android Settings → Apps → VARSHITH AI → Permissions (or in your browser’s site settings), then start a new call.' : name === 'NotFoundError' ? 'No microphone was found. Connect a microphone or use text chat.' : safe ? message : 'Could not start voice. Check microphone access and Google AI Studio free quota. Typing remains available.');
     }
   }
 
