@@ -65,4 +65,18 @@ describe("safe Gemini failures", () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("private transport details")));
     expect(await askGemini({ data: { messages: [{ role: "user", content: "Hello" }] } })).toMatchObject({ ok: false, code: "network" });
   });
+
+  it("distinguishes the existing 30-second timeout without retrying", async () => {
+    vi.stubEnv("GOOGLE_API_KEY", "test-only-credential");
+    const fetchMock = vi.fn().mockRejectedValue(new DOMException("private details", "TimeoutError"));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await askGemini({ data: { messages: [{ role: "user", content: "Hello" }] } })).toMatchObject({ ok: false, code: "timeout" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the service status instead of disguising it as a generic outage", async () => {
+    vi.stubEnv("GOOGLE_API_KEY", "test-only-credential");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 503 })));
+    expect(await askGemini({ data: { messages: [{ role: "user", content: "Hello" }] } })).toMatchObject({ ok: false, code: "provider", error: expect.stringContaining("503") });
+  });
 });
