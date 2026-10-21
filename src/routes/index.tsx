@@ -174,7 +174,7 @@ function Home() {
       </section>
 
       {!textMode && <section className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-y-auto py-3 text-center">
-        <p role="status" aria-live="polite" className="text-sm font-semibold text-primary">{voice.state === "idle" ? "Ready for conversation" : voice.state === "connecting" ? "Connecting…" : voice.state === "paused" ? "Conversation paused" : voice.muted ? "Microphone muted" : `${voice.state.charAt(0).toUpperCase()}${voice.state.slice(1)}…`}</p>
+        <p role="status" aria-live="polite" className="shrink-0 text-sm font-semibold text-primary">{voice.state === "idle" ? "Ready for conversation" : voice.state === "connecting" ? "Connecting…" : voice.state === "paused" ? "Conversation paused" : voice.muted ? "Microphone muted" : `${voice.state.charAt(0).toUpperCase()}${voice.state.slice(1)}…`}</p>
         {!callActive ? <Button onClick={() => { stopSpeaking(); setSpeaking(false); void voice.start(); }} className="size-20 shrink-0 rounded-full neon-box" aria-label="Start voice conversation" title="Start voice conversation"><Phone className="size-8" /></Button> :
           <div className="flex shrink-0 items-center gap-3">
             <Button onClick={voice.toggleMute} aria-label={voice.muted ? "Unmute microphone" : "Mute microphone"} title={voice.muted ? "Unmute microphone" : "Mute microphone"} className={iconBtn}>{voice.muted ? <MicOff /> : <Mic />}</Button>

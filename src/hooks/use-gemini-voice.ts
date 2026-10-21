@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Session, LiveServerMessage } from '@google/genai';
 import { getVoiceCredential } from '@/lib/gemini.functions';
-import { pcmBase64, voiceInstructions, voiceLanguages } from '@/lib/voice-languages';
+import { pcmBase64, resampleVoice, voiceInstructions, voiceLanguages } from '@/lib/voice-languages';
 
 type State = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'paused';
 
@@ -106,7 +106,7 @@ export function useGeminiVoice() {
       input.connect(node); node.connect(silent); silent.connect(ac.destination);
       node.onaudioprocess = (event) => {
         if (!session.current || mutedRef.current || paused.current || !active.current) return;
-        session.current.sendRealtimeInput({ audio: { data: pcmBase64(event.inputBuffer.getChannelData(0)), mimeType: `audio/pcm;rate=${ac.sampleRate}` } });
+        session.current.sendRealtimeInput({ audio: { data: pcmBase64(resampleVoice(event.inputBuffer.getChannelData(0), ac.sampleRate)), mimeType: 'audio/pcm;rate=16000' } });
       };
       setState('listening');
       connected.sendClientContent({ turns: [{ role: 'user', parts: [{ text: 'Greet me briefly in my selected language and ask an opening question.' }] }], turnComplete: true });
