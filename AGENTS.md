@@ -11,6 +11,7 @@
 
 ## Rules
 - AI calls go through `askAI` in src/lib/ai.ts only; swap its body to connect a model, so the UI never changes.
-- Voice uses browser-native Web Speech APIs (src/lib/speech.ts) to stay free and key-less.
+- Native conversational voice uses the Google Live SDK with server-minted, single-use, model-constrained ephemeral credentials; browser Web Speech stays available only in text mode, never as a substitute for audio-to-audio conversation.
 - Gemini is called only from src/lib/gemini.functions.ts (server function); GOOGLE_API_KEY stays server-side.
 - Pin a verified free-tier Gemini model and stop on provider errors without automatic model fallbacks or optional paid tools, to avoid silently changing cost eligibility.
+- Voice sessions own microphone, playback and socket cleanup in a single hook; stop on hidden tabs, unmount and explicit End to prevent unintended audio capture.
