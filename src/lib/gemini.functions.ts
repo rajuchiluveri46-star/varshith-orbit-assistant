@@ -90,6 +90,7 @@ export const getVoiceCredential = createServerFn({ method: "POST" })
           systemInstruction: instructions,
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
           inputAudioTranscription: {}, outputAudioTranscription: {},
+          realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
         } },
       } });
       if (!token.name) return { ok: false as const, error: "Google did not issue a voice credential. No call was started." };

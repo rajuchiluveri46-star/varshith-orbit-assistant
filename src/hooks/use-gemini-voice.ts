@@ -23,6 +23,8 @@ export function useGeminiVoice() {
   const active = useRef(false);
   const deadline = useRef<ReturnType<typeof setTimeout> | null>(null);
   const captionRole = useRef('');
+  const userTalking = useRef(false);
+  const lastSpeech = useRef(0);
 
   function silence() {
     for (const source of sources.current) { source.onended = null; try { source.stop(); } catch { /* already stopped */ } }
@@ -31,6 +33,7 @@ export function useGeminiVoice() {
 
   function end() {
     active.current = false; revision.current += 1;
+    userTalking.current = false;
     if (deadline.current) clearTimeout(deadline.current);
     session.current?.close(); session.current = null;
     processor.current?.disconnect(); processor.current = null;
@@ -106,7 +109,19 @@ export function useGeminiVoice() {
       input.connect(node); node.connect(silent); silent.connect(ac.destination);
       node.onaudioprocess = (event) => {
         if (!session.current || mutedRef.current || paused.current || !active.current) return;
-        session.current.sendRealtimeInput({ audio: { data: pcmBase64(resampleVoice(event.inputBuffer.getChannelData(0), ac.sampleRate)), mimeType: 'audio/pcm;rate=16000' } });
+        const samples = resampleVoice(event.inputBuffer.getChannelData(0), ac.sampleRate);
+        let energy = 0; for (const sample of samples) energy += sample * sample;
+        const speech = Math.sqrt(energy / samples.length) > 0.015;
+        if (speech) {
+          lastSpeech.current = performance.now();
+          if (!userTalking.current) { userTalking.current = true; silence(); session.current.sendRealtimeInput({ activityStart: {} }); setState('listening'); }
+        }
+        if (userTalking.current) {
+          session.current.sendRealtimeInput({ audio: { data: pcmBase64(samples), mimeType: 'audio/pcm;rate=16000' } });
+          if (!speech && performance.now() - lastSpeech.current > 900) {
+            userTalking.current = false; session.current.sendRealtimeInput({ activityEnd: {} }); setState('thinking');
+          }
+        }
       };
       setState('listening');
       connected.sendClientContent({ turns: [{ role: 'user', parts: [{ text: 'Greet me briefly in my selected language and ask an opening question.' }] }], turnComplete: true });
@@ -124,12 +139,12 @@ export function useGeminiVoice() {
   function toggleMute() {
     mutedRef.current = !mutedRef.current; setMuted(mutedRef.current);
     stream.current?.getAudioTracks().forEach(t => { t.enabled = !mutedRef.current && !paused.current; });
-    if (mutedRef.current) session.current?.sendRealtimeInput({ audioStreamEnd: true });
+    if (mutedRef.current && userTalking.current) { session.current?.sendRealtimeInput({ activityEnd: {} }); userTalking.current = false; }
   }
 
   function togglePause() {
     paused.current = !paused.current;
-    if (paused.current) { silence(); session.current?.sendRealtimeInput({ audioStreamEnd: true }); setState('paused'); }
+    if (paused.current) { silence(); if (userTalking.current) session.current?.sendRealtimeInput({ activityEnd: {} }); userTalking.current = false; setState('paused'); }
     else { void context.current?.resume(); setState('listening'); }
     stream.current?.getAudioTracks().forEach(t => { t.enabled = !mutedRef.current && !paused.current; });
   }
