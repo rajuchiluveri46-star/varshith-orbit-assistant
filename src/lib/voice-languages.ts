@@ -35,3 +35,16 @@ export function pcmBase64(samples: Float32Array) {
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
 }
+
+export function resampleVoice(samples: Float32Array, inputRate: number) {
+  if (inputRate === 16000) return samples;
+  const ratio = inputRate / 16000;
+  const output = new Float32Array(Math.floor(samples.length / ratio));
+  for (let i = 0; i < output.length; i++) {
+    const position = i * ratio;
+    const left = Math.floor(position);
+    const weight = position - left;
+    output[i] = (samples[left] ?? 0) * (1 - weight) + (samples[left + 1] ?? samples[left] ?? 0) * weight;
+  }
+  return output;
+}

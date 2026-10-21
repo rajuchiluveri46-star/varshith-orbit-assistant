@@ -66,3 +66,7 @@
 @utility animate-core { animation: core-pulse 2.6s ease-in-out infinite; }
 @utility animate-core-fast { animation: core-pulse .7s ease-in-out infinite; }
 @utility animate-msg { animation: msg-in .3s ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin-slow, .animate-spin-rev, .animate-core, .animate-core-fast, .animate-msg { animation: none; }
+}

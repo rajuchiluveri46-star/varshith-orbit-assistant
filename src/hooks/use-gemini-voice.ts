@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Session, LiveServerMessage } from '@google/genai';
 import { getVoiceCredential } from '@/lib/gemini.functions';
-import { pcmBase64, voiceInstructions, voiceLanguages } from '@/lib/voice-languages';
+import { pcmBase64, resampleVoice, voiceInstructions, voiceLanguages } from '@/lib/voice-languages';
 
 type State = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'paused';
 
@@ -22,6 +22,9 @@ export function useGeminiVoice() {
   const revision = useRef(0);
   const active = useRef(false);
   const deadline = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const captionRole = useRef('');
+  const userTalking = useRef(false);
+  const lastSpeech = useRef(0);
 
   function silence() {
     for (const source of sources.current) { source.onended = null; try { source.stop(); } catch { /* already stopped */ } }
@@ -30,6 +33,7 @@ export function useGeminiVoice() {
 
   function end() {
     active.current = false; revision.current += 1;
+    userTalking.current = false;
     if (deadline.current) clearTimeout(deadline.current);
     session.current?.close(); session.current = null;
     processor.current?.disconnect(); processor.current = null;
@@ -43,8 +47,17 @@ export function useGeminiVoice() {
     const content = message.serverContent;
     if (!content || !active.current) return;
     if (content.interrupted) { silence(); if (!paused.current) setState('listening'); }
-    if (content.inputTranscription?.text) { setCaption(content.inputTranscription.text); if (!paused.current) setState('thinking'); }
-    if (content.outputTranscription?.text) setCaption(content.outputTranscription.text);
+    if (content.inputTranscription?.text) {
+      const fragment = content.inputTranscription.text;
+      const append = captionRole.current === 'user'; captionRole.current = 'user';
+      setCaption(previous => append ? previous + fragment : fragment);
+      if (!paused.current) setState('thinking');
+    }
+    if (content.outputTranscription?.text) {
+      const fragment = content.outputTranscription.text;
+      const append = captionRole.current === 'assistant'; captionRole.current = 'assistant';
+      setCaption(previous => append ? previous + fragment : fragment);
+    }
     if (!paused.current) for (const part of content.modelTurn?.parts ?? []) {
       const data = part.inlineData?.data;
       const ac = context.current;
@@ -61,12 +74,12 @@ export function useGeminiVoice() {
       source.start(start); nextTime.current = start + buffer.duration; setState('speaking');
       source.onended = () => { sources.current.delete(source); if (!sources.current.size && active.current && !paused.current) setState('listening'); };
     }
-    if (content.turnComplete && !sources.current.size && !paused.current) setState('listening');
+    if (content.turnComplete) { captionRole.current = ''; if (!sources.current.size && !paused.current) setState('listening'); }
   }
 
   async function start() {
     if (active.current) return;
-    setError(null); setCaption(''); setState('connecting'); active.current = true;
+    setError(null); setCaption(''); captionRole.current = ''; setState('connecting'); active.current = true;
     const version = ++revision.current;
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access requires a supported browser and a secure HTTPS connection. Typing remains available.');
@@ -74,7 +87,9 @@ export function useGeminiVoice() {
       const media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
       if (version !== revision.current) { media.getTracks().forEach(t => t.stop()); return; }
       stream.current = media;
-      const credential = await getVoiceCredential({ data: { language } });
+      let credential;
+      try { credential = await getVoiceCredential({ data: { language } }); }
+      catch { throw new Error('Could not reach the secure voice connection. Please try again later.'); }
       if (version !== revision.current) return;
       if (!credential.ok) throw new Error(credential.error);
       const { GoogleGenAI } = await import('@google/genai');
@@ -94,7 +109,19 @@ export function useGeminiVoice() {
       input.connect(node); node.connect(silent); silent.connect(ac.destination);
       node.onaudioprocess = (event) => {
         if (!session.current || mutedRef.current || paused.current || !active.current) return;
-        session.current.sendRealtimeInput({ audio: { data: pcmBase64(event.inputBuffer.getChannelData(0)), mimeType: `audio/pcm;rate=${ac.sampleRate}` } });
+        const samples = resampleVoice(event.inputBuffer.getChannelData(0), ac.sampleRate);
+        let energy = 0; for (const sample of samples) energy += sample * sample;
+        const speech = Math.sqrt(energy / samples.length) > 0.015;
+        if (speech) {
+          lastSpeech.current = performance.now();
+          if (!userTalking.current) { userTalking.current = true; silence(); session.current.sendRealtimeInput({ activityStart: {} }); setState('listening'); }
+        }
+        if (userTalking.current) {
+          session.current.sendRealtimeInput({ audio: { data: pcmBase64(samples), mimeType: 'audio/pcm;rate=16000' } });
+          if (!speech && performance.now() - lastSpeech.current > 900) {
+            userTalking.current = false; session.current.sendRealtimeInput({ activityEnd: {} }); setState('thinking');
+          }
+        }
       };
       setState('listening');
       connected.sendClientContent({ turns: [{ role: 'user', parts: [{ text: 'Greet me briefly in my selected language and ask an opening question.' }] }], turnComplete: true });
@@ -103,19 +130,21 @@ export function useGeminiVoice() {
       if (version !== revision.current) return;
       end();
       const name = failure instanceof Error ? failure.name : '';
-      setError(name === 'NotAllowedError' ? 'Microphone permission was denied. Allow microphone access in your browser’s site settings, then start a new call.' : name === 'NotFoundError' ? 'No microphone was found. Connect a microphone or use text chat.' : failure instanceof Error ? failure.message : 'Could not start voice. Typing remains available.');
+      const message = failure instanceof Error ? failure.message : '';
+      const safe = /^(Google|Your Google|Add GOOGLE_API_KEY|Could not reach the secure|Microphone access|No microphone|The selected Gemini)/.test(message);
+      setError(name === 'NotAllowedError' ? 'Microphone permission was denied. Allow microphone access in your browser’s site settings, then start a new call.' : name === 'NotFoundError' ? 'No microphone was found. Connect a microphone or use text chat.' : safe ? message : 'Could not start voice. Check microphone access and Google AI Studio free quota. Typing remains available.');
     }
   }
 
   function toggleMute() {
     mutedRef.current = !mutedRef.current; setMuted(mutedRef.current);
     stream.current?.getAudioTracks().forEach(t => { t.enabled = !mutedRef.current && !paused.current; });
-    if (mutedRef.current) session.current?.sendRealtimeInput({ audioStreamEnd: true });
+    if (mutedRef.current && userTalking.current) { session.current?.sendRealtimeInput({ activityEnd: {} }); userTalking.current = false; }
   }
 
   function togglePause() {
     paused.current = !paused.current;
-    if (paused.current) { silence(); session.current?.sendRealtimeInput({ audioStreamEnd: true }); setState('paused'); }
+    if (paused.current) { silence(); if (userTalking.current) session.current?.sendRealtimeInput({ activityEnd: {} }); userTalking.current = false; setState('paused'); }
     else { void context.current?.resume(); setState('listening'); }
     stream.current?.getAudioTracks().forEach(t => { t.enabled = !mutedRef.current && !paused.current; });
   }

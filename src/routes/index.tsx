@@ -1,6 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2, Info } from "lucide-react";
+import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2, Info, Phone, PhoneOff, Pause, Play, MessageSquare, AudioLines } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useGeminiVoice } from "@/hooks/use-gemini-voice";
+import { voiceLanguages } from "@/lib/voice-languages";
 import { askAI, getAIErrorMessage, type ChatMessage } from "@/lib/ai";
 import { getAIStatus } from "@/lib/gemini.functions";
 import { getRecognition, speak, stopSpeaking, ttsSupported } from "@/lib/speech";
@@ -39,6 +42,9 @@ function Core({ state }: { state: "idle" | "thinking" | "listening" | "speaking"
 }
 
 function Home() {
+  const voice = useGeminiVoice();
+  const [textMode, setTextMode] = useState(false);
+  const callActive = voice.state !== "idle";
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -133,7 +139,7 @@ function Home() {
     sessionStorage.removeItem(SESSION_KEY);
   }
 
-  const coreState = loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : "idle";
+  const coreState = !textMode && callActive ? voice.state === "speaking" ? "speaking" : voice.state === "thinking" || voice.state === "connecting" ? "thinking" : voice.state === "listening" ? "listening" : "idle" : loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : "idle";
   const iconBtn = "grid size-11 shrink-0 place-items-center rounded-full glass text-primary transition hover:neon-box active:scale-95";
 
   return (
@@ -149,6 +155,15 @@ function Home() {
         <button onClick={() => setShowSettings(true)} aria-label="Settings" className={iconBtn}><Settings className="size-5" /></button>
       </header>
 
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <select aria-label="Conversation language" value={voice.language} onChange={(e) => voice.changeLanguage(e.target.value)} className="min-w-0 flex-1 rounded-lg border bg-muted px-3 py-2 text-base text-foreground">
+          {voiceLanguages.map(l => <option value={l.code} key={l.code}>{l.label}</option>)}
+        </select>
+        <Button variant="ghost" className="shrink-0 text-primary" onClick={() => { if (!textMode) voice.end(); setTextMode(!textMode); }}>
+          {textMode ? <AudioLines /> : <MessageSquare />}{textMode ? "Voice" : "Text"}
+        </Button>
+      </div>
+
       <section className="py-4 text-center">
         <Core state={coreState} />
         <h1 className="mt-4 font-display text-3xl font-black tracking-[0.2em] neon-text sm:text-4xl">VARSHITH AI</h1>
@@ -158,7 +173,19 @@ function Home() {
         </p>
       </section>
 
-      <main className="glass flex-1 space-y-3 overflow-y-auto rounded-2xl p-3">
+      {!textMode && <section className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-y-auto py-3 text-center">
+        <p role="status" aria-live="polite" className="shrink-0 text-sm font-semibold text-primary">{voice.state === "idle" ? "Ready for conversation" : voice.state === "connecting" ? "Connecting…" : voice.state === "paused" ? "Conversation paused" : voice.muted ? "Microphone muted" : `${voice.state.charAt(0).toUpperCase()}${voice.state.slice(1)}…`}</p>
+        {!callActive ? <Button onClick={() => { stopSpeaking(); setSpeaking(false); void voice.start(); }} className="size-20 shrink-0 rounded-full neon-box" aria-label="Start voice conversation" title="Start voice conversation"><Phone className="size-8" /></Button> :
+          <div className="flex shrink-0 items-center gap-3">
+            <Button onClick={voice.toggleMute} aria-label={voice.muted ? "Unmute microphone" : "Mute microphone"} title={voice.muted ? "Unmute microphone" : "Mute microphone"} className={iconBtn}>{voice.muted ? <MicOff /> : <Mic />}</Button>
+            <Button onClick={voice.togglePause} aria-label={voice.state === "paused" ? "Resume conversation" : "Stop speaking and pause"} title={voice.state === "paused" ? "Resume conversation" : "Stop speaking and pause"} className={iconBtn}>{voice.state === "paused" ? <Play /> : <Pause />}</Button>
+            <Button onClick={voice.end} aria-label="End conversation" title="End conversation" className="size-11 rounded-full bg-destructive text-background"><PhoneOff /></Button>
+          </div>}
+        <p className="max-w-sm break-words text-base text-muted-foreground" aria-live="polite">{voice.caption}</p>
+        {voice.error && <p role="alert" className="max-w-sm text-sm text-warning">{voice.error}</p>}
+      </section>}
+
+      {textMode && <main className="glass flex-1 space-y-3 overflow-y-auto rounded-2xl p-3">
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
             <AlertTriangle className="size-6 text-warning" />
@@ -185,11 +212,11 @@ function Home() {
           <div className="flex items-center gap-2 text-sm text-primary"><Loader2 className="size-4 animate-spin" /> Thinking…</div>
         )}
         <div ref={endRef} />
-      </main>
+      </main>}
 
       {notice && <p role="alert" className="mt-2 rounded-lg border border-destructive/50 bg-muted px-3 py-2 text-sm text-destructive">{notice}</p>}
 
-      <form onSubmit={(e) => { e.preventDefault(); send(); }} className="mt-3 flex items-center gap-2">
+      {textMode && <form onSubmit={(e) => { e.preventDefault(); send(); }} className="mt-3 flex items-center gap-2">
         <button type="button" onClick={toggleMic} aria-label={listening ? "Stop listening" : "Speak"} className={`${iconBtn} ${listening ? "neon-box bg-primary text-primary-foreground" : ""}`}>
           {listening ? <MicOff className="size-5" /> : <Mic className="size-5" />}
         </button>
@@ -205,7 +232,7 @@ function Home() {
         <button type="submit" disabled={!input.trim() || loading} className="flex h-11 shrink-0 items-center gap-1 rounded-full bg-primary px-4 font-display text-xs font-bold tracking-widest text-primary-foreground neon-box transition active:scale-95 disabled:opacity-40">
           <Send className="size-4" /><span className="hidden min-[380px]:inline">SEND</span>
         </button>
-      </form>
+      </form>}
 
       {showSettings && (
         <div className="fixed inset-0 z-50 grid place-items-end bg-background/80 p-3 backdrop-blur-sm sm:place-items-center" onClick={() => setShowSettings(false)}>

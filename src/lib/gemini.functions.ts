@@ -35,7 +35,8 @@ export const askGemini = createServerFn({ method: "POST" })
         }),
       },
     ).catch((error: unknown) => {
-      timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+      const name = typeof error === "object" && error !== null && "name" in error ? error.name : "";
+      timedOut = name === "TimeoutError" || name === "AbortError";
       return null;
     });
 
@@ -77,7 +78,7 @@ export const getVoiceCredential = createServerFn({ method: "POST" })
     if (!key) return { ok: false as const, error: "Add GOOGLE_API_KEY securely in Project Settings → Secrets." };
     const { voiceInstructions } = await import("./voice-languages");
     const instructions = voiceInstructions(data.language);
-    const { GoogleGenAI } = await import("@google/genai");
+    const { GoogleGenAI, Modality } = await import("@google/genai");
     try {
       const ai = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: "v1beta" } });
       const token = await ai.authTokens.create({ config: {
@@ -85,10 +86,11 @@ export const getVoiceCredential = createServerFn({ method: "POST" })
         expireTime: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
         newSessionExpireTime: new Date(Date.now() + 60 * 1000).toISOString(),
         liveConnectConstraints: { model: "gemini-3.8-live", config: {
-          responseModalities: ["AUDIO"],
+          responseModalities: [Modality.AUDIO],
           systemInstruction: instructions,
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
           inputAudioTranscription: {}, outputAudioTranscription: {},
+          realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
         } },
       } });
       if (!token.name) return { ok: false as const, error: "Google did not issue a voice credential. No call was started." };
