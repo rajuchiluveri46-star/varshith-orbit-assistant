@@ -35,7 +35,8 @@ export const askGemini = createServerFn({ method: "POST" })
         }),
       },
     ).catch((error: unknown) => {
-      timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+      const name = typeof error === "object" && error !== null && "name" in error ? error.name : "";
+      timedOut = name === "TimeoutError" || name === "AbortError";
       return null;
     });
 
