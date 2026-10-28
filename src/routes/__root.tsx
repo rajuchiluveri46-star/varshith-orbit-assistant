@@ -81,6 +81,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "theme-color", content: "#000000" },
       { title: "VARSHITH AI" },
       { name: "description", content: "VARSHITH AI — Your Personal AI Assistant" },
+      {
+        name: "google-site-verification",
+        content: "yt2DPi0orp7KOx_ABsmZ-Zz9VYGA9e7cVAvOD6K9mNs",
+      },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
