@@ -1,4 +1,6 @@
-import { chromium } from "/opt/appjet/browser/node_modules/playwright/index.js";
+import playwright from "/opt/appjet/browser/node_modules/playwright/index.js";
+
+const { chromium } = playwright;
 
 const URL = process.argv[2];
 const PNG = Buffer.from(
