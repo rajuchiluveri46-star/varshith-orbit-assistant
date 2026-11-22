@@ -4,6 +4,9 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install
 COPY . .
+# Build for a plain Node server: the default Nitro target is Cloudflare (a fetch
+# handler), which cannot listen on PORT.
+ENV NITRO_PRESET=node-server
 # The build needs dev dependencies; they are removed before the copy below.
 RUN npm run build && npm prune --omit=dev
 FROM node:26-alpine
@@ -18,4 +21,4 @@ EXPOSE 3000
 RUN mkdir -p /app /home/appjet && chown -R 10001:10001 /app /home/appjet
 ENV HOME=/home/appjet
 USER 10001:10001
-CMD ["node","server.js"]
+CMD ["node", ".output/server/index.mjs"]
