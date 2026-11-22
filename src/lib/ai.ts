@@ -9,6 +9,8 @@ export type ChatMessage = {
   role: "user" | "assistant" | "system";
   content: string;
   createdAt: number;
+  /** Data URL of a picked photo, shown as a preview inside the chat bubble. */
+  image?: string;
 };
 
 export class AINotConnectedError extends Error {
