@@ -29,7 +29,7 @@ describe("Photo upload button", () => {
 
   it("supports JPG, JPEG, PNG and WEBP images", () => {
     expect(IMAGE_MIME_TYPES).toEqual(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
-    const accepted = [
+    const accepted: [string, string][] = [
       ["photo.jpg", "image/jpeg"],
       ["photo.jpeg", "image/jpeg"],
       ["photo.png", "image/png"],
