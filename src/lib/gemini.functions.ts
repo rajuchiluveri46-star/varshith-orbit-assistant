@@ -4,7 +4,7 @@ import { createServerFn } from "@tanstack/react-start";
 // standard free tier (verified 2026-10-19). Never fall back to another model.
 const MODEL = "gemini-3.1-flash-lite";
 
-type Msg = { role: "user" | "assistant"; content: string };
+type Msg = { role: "user" | "assistant"; content: string; media?: { mimeType: string; data: string } };
 export type GeminiResult = { ok: true; text: string } | { ok: false; code: string; error: string };
 
 export const getAIStatus = createServerFn({ method: "GET" }).handler(async () => ({
@@ -15,7 +15,13 @@ export const getAIStatus = createServerFn({ method: "GET" }).handler(async () =>
 export const askGemini = createServerFn({ method: "POST" })
   .inputValidator((d: { messages: Msg[] }) => {
     if (!Array.isArray(d?.messages) || d.messages.length === 0) throw new Error("No messages");
-    return { messages: d.messages.slice(-30).map((m) => ({ role: m.role, content: String(m.content).slice(0, 8000) })) };
+    return { messages: d.messages.slice(-30).map((m) => ({
+      role: m.role,
+      content: String(m.content).slice(0, 8000),
+      ...(m.media && typeof m.media.mimeType === "string" && typeof m.media.data === "string"
+        ? { media: { mimeType: m.media.mimeType.slice(0, 100), data: m.media.data.slice(0, 12_000_000) } }
+        : {}),
+    })) };
   })
   .handler(async ({ data }): Promise<GeminiResult> => {
     const key = process.env["GOOGLE_API_KEY"];
@@ -29,9 +35,15 @@ export const askGemini = createServerFn({ method: "POST" })
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         signal: AbortSignal.timeout(30000),
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: "You are VARSHITH AI, a helpful, concise personal assistant." }] },
+          systemInstruction: { parts: [{ text: "You are VARSHITH AI, a thoughtful multilingual personal assistant. Detect the language of each user's message and reply naturally in that same language whenever possible. Use the conversation history for context. When an image or video is attached, carefully analyze its visible contents, including objects, readable text, documents, and scenes; distinguish observations from uncertainty. Be concise, warm, and honest." }] },
           generationConfig: { maxOutputTokens: 1024 },
-          contents: data.messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+          contents: data.messages.map((m) => ({
+            role: m.role === "assistant" ? "model" : "user",
+            parts: [
+              { text: m.content },
+              ...(m.media ? [{ inline_data: { mime_type: m.media.mimeType, data: m.media.data } }] : []),
+            ],
+          })),
         }),
       },
     ).catch((error: unknown) => {

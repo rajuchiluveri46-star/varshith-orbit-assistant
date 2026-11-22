@@ -25,10 +25,14 @@ export function getAIErrorMessage(error: unknown): string {
   return "Could not connect to the AI service. Check your connection and try again.";
 }
 
-export async function askAI(history: ChatMessage[]): Promise<string> {
+export async function askAI(history: ChatMessage[], media?: { mimeType: string; data: string }): Promise<string> {
   const messages = history
     .filter((m) => m.role !== "system")
-    .map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
+    .map((m, index) => ({
+      role: m.role as "user" | "assistant",
+      content: m.content,
+      ...(media && index === history.length - 1 && m.role === "user" ? { media } : {}),
+    }));
   const r = await askGemini({ data: { messages } });
   if (r.ok) return r.text;
   if (r.code === "not_configured") throw new AINotConnectedError(r.error);

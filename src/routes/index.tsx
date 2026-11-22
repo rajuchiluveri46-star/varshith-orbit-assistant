@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2, Info, Phone, PhoneOff, Pause, Play, MessageSquare, AudioLines } from "lucide-react";
+import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2, Info, Phone, PhoneOff, Pause, Play, MessageSquare, AudioLines, ImagePlus, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useGeminiVoice } from "@/hooks/use-gemini-voice";
 import { voiceLanguages } from "@/lib/voice-languages";
@@ -47,6 +47,9 @@ function Home() {
   const callActive = voice.state !== "idle";
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
+  const [attachment, setAttachment] = useState<File | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -91,14 +94,24 @@ function Home() {
 
   async function send(text = input) {
     const content = text.trim();
-    if (!content || loading) return;
-    const userMsg: ChatMessage = { id: uid(), role: "user", content, createdAt: Date.now() };
+    if ((!content && !attachment) || loading) return;
+    const file = attachment;
+    if (file && file.size > 8 * 1024 * 1024) return flash("Choose a file smaller than 8 MB for analysis.");
+    if (file && !(file.type.startsWith("image/") || file.type.startsWith("video/"))) return flash("Choose an image or video file to analyze.");
+    const userMsg: ChatMessage = { id: uid(), role: "user", content: `${content || `Analyze this ${file?.type.startsWith("video/") ? "video" : "image"}.`}${file ? `\n[Attached: ${file.name}]` : ""}`, createdAt: Date.now() };
     const history = [...messages, userMsg];
     setMessages(history);
     setInput("");
+    setAttachment(null);
     setLoading(true);
     try {
-      const reply = await askAI(history);
+      const media = file ? { mimeType: file.type, data: await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+        reader.onerror = () => reject(new Error("Could not read that file. Please choose it again."));
+        reader.readAsDataURL(file);
+      }) } : undefined;
+      const reply = await askAI(history, media);
       setMessages((m) => [...m, { id: uid(), role: "assistant", content: reply, createdAt: Date.now() }]);
       if (autoSpeak) say(reply);
     } catch (e) {
@@ -217,19 +230,23 @@ function Home() {
       {notice && <p role="alert" className="mt-2 rounded-lg border border-destructive/50 bg-muted px-3 py-2 text-sm text-destructive">{notice}</p>}
 
       {textMode && <form onSubmit={(e) => { e.preventDefault(); send(); }} className="mt-3 flex items-center gap-2">
+        <input ref={imageInputRef} type="file" accept="image/*" capture="environment" className="hidden" aria-label="Choose or take a photo" onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />
+        <input ref={videoInputRef} type="file" accept="video/*" capture="environment" className="hidden" aria-label="Choose or record a video" onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />
+        <button type="button" onClick={() => imageInputRef.current?.click()} aria-label="Add photo" title="Add photo" className={iconBtn}><ImagePlus className="size-5" /></button>
+        <button type="button" onClick={() => videoInputRef.current?.click()} aria-label="Add video" title="Add video" className={iconBtn}><Video className="size-5" /></button>
         <button type="button" onClick={toggleMic} aria-label={listening ? "Stop listening" : "Speak"} className={`${iconBtn} ${listening ? "neon-box bg-primary text-primary-foreground" : ""}`}>
           {listening ? <MicOff className="size-5" /> : <Mic className="size-5" />}
         </button>
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Type a message…"
+          placeholder={attachment ? `${attachment.name} — add a question…` : "Type a message…"}
           className="glass min-w-0 flex-1 rounded-full px-4 py-3 text-base outline-none focus:neon-box"
         />
         <button type="button" onClick={toggleSpeaker} aria-label={speaking ? "Stop speaking" : "Read last reply"} className={iconBtn}>
           {speaking ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
         </button>
-        <button type="submit" disabled={!input.trim() || loading} className="flex h-11 shrink-0 items-center gap-1 rounded-full bg-primary px-4 font-display text-xs font-bold tracking-widest text-primary-foreground neon-box transition active:scale-95 disabled:opacity-40">
+        <button type="submit" disabled={(!input.trim() && !attachment) || loading} className="flex h-11 shrink-0 items-center gap-1 rounded-full bg-primary px-4 font-display text-xs font-bold tracking-widest text-primary-foreground neon-box transition active:scale-95 disabled:opacity-40">
           <Send className="size-4" /><span className="hidden min-[380px]:inline">SEND</span>
         </button>
       </form>}
