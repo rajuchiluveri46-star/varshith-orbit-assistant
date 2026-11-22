@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { IMAGE_MIME_TYPES, MAX_MEDIA_BYTES, isSupportedImage } from "@/lib/image-upload";
@@ -6,7 +7,8 @@ import { IMAGE_MIME_TYPES, MAX_MEDIA_BYTES, isSupportedImage } from "@/lib/image
 // The Photo button must open the device gallery / system photo picker. A `capture`
 // attribute on the image input makes Android launch the camera instead, so the
 // composer markup is asserted directly.
-const source = readFileSync(new URL("../routes/index.tsx", import.meta.url), "utf8");
+// The jsdom environment has no file: import.meta.url, so resolve from the repo root.
+const source = readFileSync(resolve(process.cwd(), "src/routes/index.tsx"), "utf8");
 
 function photoInputTag(): string {
   const start = source.indexOf('id="photo-input"');
