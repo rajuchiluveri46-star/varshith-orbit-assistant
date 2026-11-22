@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2, Info, Phone, PhoneOff, Pause, Play, MessageSquare, AudioLines, ImagePlus, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useGeminiVoice } from "@/hooks/use-gemini-voice";
@@ -8,6 +8,7 @@ import { askAI, getAIErrorMessage, type ChatMessage } from "@/lib/ai";
 import { getAIStatus } from "@/lib/gemini.functions";
 import { getRecognition, speak, stopSpeaking, ttsSupported } from "@/lib/speech";
 import { AboutCreator } from "@/components/AboutCreator";
+import { MAX_MEDIA_BYTES, isSupportedImage, readFileAsDataURL } from "@/lib/image-upload";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -48,6 +49,7 @@ function Home() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [attachment, setAttachment] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
@@ -80,7 +82,14 @@ function Home() {
   }, []);
 
   useEffect(() => {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(messages));
+    try {
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(messages));
+    } catch {
+      // Photo previews can exceed the session quota: keep the text history instead.
+      try {
+        sessionStorage.setItem(SESSION_KEY, JSON.stringify(messages.map((m) => ({ ...m, image: undefined }))));
+      } catch { /* ignore */ }
+    }
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
@@ -92,30 +101,65 @@ function Home() {
     speak(text, { rate, voiceURI, onEnd: () => setSpeaking(false) });
   };
 
+  function clearPhoto() {
+    setAttachment(null);
+    setPhotoPreview(null);
+  }
+
+  // Photo button → device gallery / system photo picker. The input has no capture
+  // attribute, so Android never launches the camera instead of the picker.
+  async function handlePhotoChange(e: ChangeEvent<HTMLInputElement>) {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    // Reset the value so picking the same photo again still fires onChange.
+    input.value = "";
+    if (!file) return; // Picker cancelled: leave any previous selection untouched.
+    if (!isSupportedImage(file)) {
+      clearPhoto();
+      flash("Unsupported file. Choose a JPG, JPEG, PNG or WEBP image from your gallery.");
+      return;
+    }
+    if (file.size > MAX_MEDIA_BYTES) {
+      clearPhoto();
+      flash("Choose an image smaller than 8 MB.");
+      return;
+    }
+    const dataUrl = await readFileAsDataURL(file);
+    if (!dataUrl) {
+      clearPhoto();
+      flash("Could not read that image. Please choose it again.");
+      return;
+    }
+    setAttachment(file);
+    setPhotoPreview(dataUrl);
+  }
+
   async function send(text = input) {
     const content = text.trim();
     if ((!content && !attachment) || loading) return;
     const file = attachment;
-    if (file && file.size > 8 * 1024 * 1024) return flash("Choose a file smaller than 8 MB for analysis.");
-    if (file && !(file.type.startsWith("image/") || file.type.startsWith("video/"))) return flash("Choose an image or video file to analyze.");
-    const userMsg: ChatMessage = { id: uid(), role: "user", content: `${content || `Analyze this ${file?.type.startsWith("video/") ? "video" : "image"}.`}${file ? `\n[Attached: ${file.name}]` : ""}`, createdAt: Date.now() };
+    const imageDataUrl = photoPreview;
+    const imageFile = !!file && isSupportedImage(file);
+    if (file && file.size > MAX_MEDIA_BYTES) return flash("Choose a file smaller than 8 MB for analysis.");
+    if (file && !imageFile && !file.type.startsWith("video/")) return flash("Choose a JPG, PNG or WEBP image, or a video file, to analyze.");
+    const userMsg: ChatMessage = { id: uid(), role: "user", content: `${content || `Analyze this ${file && !imageFile ? "video" : "image"}.`}${file ? `\n[Attached: ${file.name}]` : ""}`, createdAt: Date.now(), ...(imageFile && imageDataUrl ? { image: imageDataUrl } : {}) };
     const history = [...messages, userMsg];
     setMessages(history);
     setInput("");
     setAttachment(null);
+    setPhotoPreview(null);
     setLoading(true);
     try {
-      const media = file ? { mimeType: file.type, data: await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-        reader.onerror = () => reject(new Error("Could not read that file. Please choose it again."));
-        reader.readAsDataURL(file);
-      }) } : undefined;
+      const dataUrl = imageFile && imageDataUrl ? imageDataUrl : file ? await readFileAsDataURL(file) : null;
+      const media = file && dataUrl && dataUrl.includes(",")
+        ? { mimeType: file.type || (imageFile ? "image/jpeg" : "video/mp4"), data: dataUrl.split(",")[1] ?? "" }
+        : undefined;
+      if (file && !media) throw new Error("Could not read that file. Please choose it again.");
       const reply = await askAI(history, media);
       setMessages((m) => [...m, { id: uid(), role: "assistant", content: reply, createdAt: Date.now() }]);
       if (autoSpeak) say(reply);
     } catch (e) {
-      const msg = getAIErrorMessage(e);
+      const msg = e instanceof Error && /Could not read/.test(e.message) ? e.message : getAIErrorMessage(e);
       setMessages((m) => [...m, { id: uid(), role: "system", content: msg, createdAt: Date.now() }]);
     } finally {
       setLoading(false);
@@ -217,6 +261,7 @@ function Home() {
               }`}
             >
               {m.role === "system" && <span className="mb-1 block text-xs font-bold tracking-widest">SYSTEM NOTICE</span>}
+              {m.image && <img src={m.image} alt="Attached photo" className="mb-2 max-h-64 w-full rounded-xl object-contain" />}
               {m.content}
             </div>
           </div>
@@ -229,10 +274,29 @@ function Home() {
 
       {notice && <p role="alert" className="mt-2 rounded-lg border border-destructive/50 bg-muted px-3 py-2 text-sm text-destructive">{notice}</p>}
 
+      {textMode && attachment && photoPreview && (
+        <div className="mt-3 flex items-center gap-3 rounded-2xl border border-primary/40 bg-muted/60 p-2">
+          <img src={photoPreview} alt="Selected photo preview" className="size-14 shrink-0 rounded-lg object-cover" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">{attachment.name}</p>
+            <p className="text-xs text-muted-foreground">Ready to send to Vision AI</p>
+          </div>
+          <button type="button" onClick={clearPhoto} aria-label="Remove selected photo" title="Remove selected photo" className="grid size-9 shrink-0 place-items-center rounded-full border border-primary/40 text-primary transition active:scale-95"><X className="size-4" /></button>
+        </div>
+      )}
+
       {textMode && <form onSubmit={(e) => { e.preventDefault(); send(); }} className="mt-3 flex items-center gap-2">
-        <input ref={imageInputRef} type="file" accept="image/*" capture="environment" className="hidden" aria-label="Choose or take a photo" onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />
-        <input ref={videoInputRef} type="file" accept="video/*" capture="environment" className="hidden" aria-label="Choose or record a video" onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />
-        <button type="button" onClick={() => imageInputRef.current?.click()} aria-label="Add photo" title="Add photo" className={iconBtn}><ImagePlus className="size-5" /></button>
+        <input
+          id="photo-input"
+          ref={imageInputRef}
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          aria-label="Choose a photo from your gallery"
+          onChange={handlePhotoChange}
+        />
+        <label htmlFor="photo-input" aria-label="Add photo from gallery" title="Add photo from gallery" className={`${iconBtn} cursor-pointer`}><ImagePlus className="size-5" /></label>
+        <input ref={videoInputRef} type="file" accept="video/*" capture="environment" className="hidden" aria-label="Choose or record a video" onChange={(e) => { setPhotoPreview(null); setAttachment(e.target.files?.[0] ?? null); }} />
         <button type="button" onClick={() => videoInputRef.current?.click()} aria-label="Add video" title="Add video" className={iconBtn}><Video className="size-5" /></button>
         <button type="button" onClick={toggleMic} aria-label={listening ? "Stop listening" : "Speak"} className={`${iconBtn} ${listening ? "neon-box bg-primary text-primary-foreground" : ""}`}>
           {listening ? <MicOff className="size-5" /> : <Mic className="size-5" />}
