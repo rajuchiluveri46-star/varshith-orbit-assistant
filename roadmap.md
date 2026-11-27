@@ -1,4 +1,8 @@
 # VARSHITH AI upgrade
+- [ ] Add real-time camera input to the existing Gemini Live voice call without changing the lobby.
+- [ ] Hold actual photo/video generation until the user explicitly approves any paid model; do not add edit placeholders.
+- [ ] Support browser-mediated saving for real media outputs; direct Android Gallery folders require the native wrapper source.
+- [ ] Verify camera-call behavior with real Gemini and report what still requires Android device testing.
 - [x] Diagnose existing Gemini connection with a real provider request and chat request.
 - [x] Improve error classification without changing the working model or hiding failures.
 - [x] Establish documented free-tier availability and real native-audio access using the existing key.
