@@ -1,5 +1,4 @@
 /* Browser-native speech helpers (free, no API key). */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRec = any;
 
 export function getRecognition(): AnyRec | null {
@@ -11,12 +10,16 @@ export function getRecognition(): AnyRec | null {
 
 export const ttsSupported = () => typeof window !== "undefined" && "speechSynthesis" in window;
 
-export function speak(text: string, opts: { rate: number; voiceURI?: string; onEnd?: () => void }) {
+export function speak(text: string, opts: { rate: number; voiceURI?: string; language?: string; onEnd?: () => void }) {
   if (!ttsSupported()) return false;
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.rate = opts.rate;
-  const v = window.speechSynthesis.getVoices().find((x) => x.voiceURI === opts.voiceURI);
+  const voices = window.speechSynthesis.getVoices();
+  const selected = voices.find((x) => x.voiceURI === opts.voiceURI);
+  const languageMatch = opts.language && voices.find((x) => x.lang.toLowerCase().startsWith(opts.language!.toLowerCase()));
+  const v = selected ?? languageMatch;
+  if (opts.language) u.lang = opts.language;
   if (v) u.voice = v;
   u.onend = () => opts.onEnd?.();
   u.onerror = () => opts.onEnd?.();

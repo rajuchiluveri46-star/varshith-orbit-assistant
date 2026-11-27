@@ -15,13 +15,17 @@ export const getAIStatus = createServerFn({ method: "GET" }).handler(async () =>
 export const askGemini = createServerFn({ method: "POST" })
   .inputValidator((d: { messages: Msg[] }) => {
     if (!Array.isArray(d?.messages) || d.messages.length === 0) throw new Error("No messages");
-    return { messages: d.messages.slice(-30).map((m) => ({
-      role: m.role,
-      content: String(m.content).slice(0, 8000),
-      ...(m.media && typeof m.media.mimeType === "string" && typeof m.media.data === "string"
-        ? { media: { mimeType: m.media.mimeType.slice(0, 100), data: m.media.data.slice(0, 12_000_000) } }
-        : {}),
-    })) };
+    const messages = d.messages.slice(-30).map((m) => {
+      if (!m || !["user", "assistant"].includes(m.role) || typeof m.content !== "string") throw new Error("Invalid message");
+      if (!m.media) return { role: m.role, content: m.content.slice(0, 8000) };
+      const imageTypes = ["image/jpeg", "image/png", "image/webp"];
+      const videoTypes = ["video/mp4", "video/webm", "video/quicktime"];
+      if (m.role !== "user" || ![...imageTypes, ...videoTypes].includes(m.media.mimeType)) throw new Error("Unsupported attachment type");
+      if (typeof m.media.data !== "string" || m.media.data.length > 11_200_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(m.media.data)) throw new Error("Invalid or oversized attachment");
+      return { role: m.role, content: m.content.slice(0, 8000), media: { mimeType: m.media.mimeType, data: m.media.data } };
+    });
+    if (messages.some((m, index) => m.media && index !== messages.length - 1)) throw new Error("Attachments must be on the latest message");
+    return { messages };
   })
   .handler(async ({ data }): Promise<GeminiResult> => {
     const key = process.env["GOOGLE_API_KEY"];

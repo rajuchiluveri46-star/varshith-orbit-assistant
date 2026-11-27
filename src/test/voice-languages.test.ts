@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { pcmBase64, resampleVoice, voiceInstructions, voiceLanguages } from '@/lib/voice-languages';
 
 describe('native conversation settings', () => {
-  it('offers all twenty requested languages with Telugu, Hindi and English first', () => {
-    expect(voiceLanguages.map(l => l.code)).toEqual(['te','hi','en','ta','kn','ml','bn','mr','ur','gu','pa','es','fr','de','pt','ja','ko','zh','ar','ru']);
+  it('offers every requested Indian language while retaining the original language options', () => {
+    const codes = voiceLanguages.map(l => l.code);
+    expect(codes.slice(0, 3)).toEqual(['te', 'hi', 'en']);
+    expect(codes).toEqual(expect.arrayContaining(['te','hi','ta','kn','ml','bn','mr','gu','pa','ur','or','as','sa','ks','kok','ne','sd','mni','brx']));
+    expect(codes).toEqual(expect.arrayContaining(['es','fr','de','pt','ja','ko','zh','ar','ru']));
   });
   it('requests Telugu and Telugu-English code switching without forcing unsupported language codes', () => {
     expect(voiceInstructions('te')).toContain('Speak primarily in Telugu');

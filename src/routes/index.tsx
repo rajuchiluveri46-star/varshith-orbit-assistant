@@ -48,6 +48,9 @@ function Home() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [attachment, setAttachment] = useState<File | null>(null);
+  const [attachmentUrl, setAttachmentUrl] = useState<string | null>(null);
+  const [messageMedia, setMessageMedia] = useState<Record<string, { url: string; type: string; name: string }>>({});
+  const mediaUrlsRef = useRef<string[]>([]);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
@@ -70,7 +73,7 @@ function Home() {
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(SESSION_KEY);
-      if (raw) setMessages(JSON.parse(raw));
+      if (raw) queueMicrotask(() => setMessages(JSON.parse(raw)));
     } catch { /* ignore */ }
     if (ttsSupported()) {
       const load = () => setVoices(window.speechSynthesis.getVoices());
@@ -78,6 +81,17 @@ function Home() {
       window.speechSynthesis.onvoiceschanged = load;
     }
   }, []);
+
+  useEffect(() => () => mediaUrlsRef.current.forEach((url) => URL.revokeObjectURL(url)), []);
+
+  function selectFile(file: File | null) {
+    if (attachmentUrl) URL.revokeObjectURL(attachmentUrl);
+    setAttachment(file);
+    if (!file) { setAttachmentUrl(null); return; }
+    const url = URL.createObjectURL(file);
+    mediaUrlsRef.current.push(url);
+    setAttachmentUrl(url);
+  }
 
   useEffect(() => {
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(messages));
@@ -89,7 +103,8 @@ function Home() {
   const say = (text: string) => {
     if (!ttsSupported()) return flash("Text-to-speech isn't supported in this browser.");
     setSpeaking(true);
-    speak(text, { rate, voiceURI, onEnd: () => setSpeaking(false) });
+    const locales: Record<string, string> = { te: "te-IN", hi: "hi-IN", ta: "ta-IN", kn: "kn-IN", ml: "ml-IN", bn: "bn-IN", mr: "mr-IN", gu: "gu-IN", pa: "pa-IN", ur: "ur-PK", or: "or-IN", as: "as-IN", sa: "sa-IN", ks: "ks-IN", kok: "kok-IN", ne: "ne-NP", sd: "sd-IN", mni: "mni-IN", brx: "brx-IN" };
+    speak(text, { rate, voiceURI, language: locales[voice.language] ?? "en-IN", onEnd: () => setSpeaking(false) });
   };
 
   async function send(text = input) {
@@ -97,8 +112,13 @@ function Home() {
     if ((!content && !attachment) || loading) return;
     const file = attachment;
     if (file && file.size > 8 * 1024 * 1024) return flash("Choose a file smaller than 8 MB for analysis.");
-    if (file && !(file.type.startsWith("image/") || file.type.startsWith("video/"))) return flash("Choose an image or video file to analyze.");
+    const allowedImage = ["image/jpeg", "image/png", "image/webp"];
+    const allowedVideo = ["video/mp4", "video/webm", "video/quicktime"];
+    if (file && ![...allowedImage, ...allowedVideo].includes(file.type)) return flash("Choose a JPG, PNG, WEBP, MP4, MOV, or WEBM file.");
+    if (file?.type.startsWith("video/") && file.size > 8 * 1024 * 1024) return flash("Video analysis is limited to 8 MB per clip.");
     const userMsg: ChatMessage = { id: uid(), role: "user", content: `${content || `Analyze this ${file?.type.startsWith("video/") ? "video" : "image"}.`}${file ? `\n[Attached: ${file.name}]` : ""}`, createdAt: Date.now() };
+    if (file && attachmentUrl) setMessageMedia((items) => ({ ...items, [userMsg.id]: { url: attachmentUrl, type: file.type, name: file.name } }));
+    setAttachmentUrl(null);
     const history = [...messages, userMsg];
     setMessages(history);
     setInput("");
@@ -126,7 +146,8 @@ function Home() {
     if (listening) { recRef.current?.stop(); return; }
     const rec = getRecognition();
     if (!rec) return flash("Voice input isn't supported here. Try Chrome on Android.");
-    rec.lang = navigator.language || "en-US";
+    const locales: Record<string, string> = { te: "te-IN", hi: "hi-IN", ta: "ta-IN", kn: "kn-IN", ml: "ml-IN", bn: "bn-IN", mr: "mr-IN", gu: "gu-IN", pa: "pa-IN", ur: "ur-PK", or: "or-IN", as: "as-IN", sa: "sa-IN", ks: "ks-IN", kok: "kok-IN", ne: "ne-NP", sd: "sd-IN", mni: "mni-IN", brx: "brx-IN" };
+    rec.lang = locales[voice.language] ?? "en-IN";
     rec.interimResults = true;
     rec.onresult = (ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => {
       setInput(Array.from(ev.results).map((r) => r[0].transcript).join(""));
@@ -149,6 +170,7 @@ function Home() {
   function clearChat() {
     stopSpeaking();
     setMessages([]);
+    setMessageMedia({});
     sessionStorage.removeItem(SESSION_KEY);
   }
 
@@ -217,6 +239,8 @@ function Home() {
               }`}
             >
               {m.role === "system" && <span className="mb-1 block text-xs font-bold tracking-widest">SYSTEM NOTICE</span>}
+              {messageMedia[m.id]?.type.startsWith("image/") && <img src={messageMedia[m.id]?.url} alt={`Uploaded ${messageMedia[m.id]?.name ?? "image"}`} className="mb-2 max-h-64 max-w-full rounded-lg object-contain" />}
+              {messageMedia[m.id]?.type.startsWith("video/") && <video src={messageMedia[m.id]?.url} controls playsInline className="mb-2 max-h-64 max-w-full rounded-lg" aria-label={`Uploaded ${messageMedia[m.id]?.name ?? "video"}`} />}
               {m.content}
             </div>
           </div>
@@ -230,13 +254,14 @@ function Home() {
       {notice && <p role="alert" className="mt-2 rounded-lg border border-destructive/50 bg-muted px-3 py-2 text-sm text-destructive">{notice}</p>}
 
       {textMode && <form onSubmit={(e) => { e.preventDefault(); send(); }} className="mt-3 flex items-center gap-2">
-        <input ref={imageInputRef} type="file" accept="image/*" capture="environment" className="hidden" aria-label="Choose or take a photo" onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />
-        <input ref={videoInputRef} type="file" accept="video/*" capture="environment" className="hidden" aria-label="Choose or record a video" onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />
+        <input ref={imageInputRef} type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" className="hidden" aria-label="Choose a photo from Gallery" onChange={(e) => { selectFile(e.target.files?.[0] ?? null); e.currentTarget.value = ""; }} />
+        <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" className="hidden" aria-label="Choose a video from Gallery" onChange={(e) => { selectFile(e.target.files?.[0] ?? null); e.currentTarget.value = ""; }} />
         <button type="button" onClick={() => imageInputRef.current?.click()} aria-label="Add photo" title="Add photo" className={iconBtn}><ImagePlus className="size-5" /></button>
         <button type="button" onClick={() => videoInputRef.current?.click()} aria-label="Add video" title="Add video" className={iconBtn}><Video className="size-5" /></button>
         <button type="button" onClick={toggleMic} aria-label={listening ? "Stop listening" : "Speak"} className={`${iconBtn} ${listening ? "neon-box bg-primary text-primary-foreground" : ""}`}>
           {listening ? <MicOff className="size-5" /> : <Mic className="size-5" />}
         </button>
+        {attachmentUrl && attachment && <button type="button" onClick={() => selectFile(null)} className="max-w-24 truncate text-xs text-primary" aria-label="Remove attachment">{attachment.name} ×</button>}
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
