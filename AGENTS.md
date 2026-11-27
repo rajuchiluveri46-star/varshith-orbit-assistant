@@ -16,3 +16,4 @@
 - Pin a verified free-tier Gemini model and stop on provider errors without automatic model fallbacks or optional paid tools, to avoid silently changing cost eligibility.
 - Voice sessions own microphone, playback and socket cleanup in a single hook; stop on hidden tabs, unmount and explicit End to prevent unintended audio capture.
 - Native voice uses explicit activity boundaries after microphone energy detection; verified provider automatic detection missed recorded turns, so normalize to 16kHz PCM and flush each spoken turn after silence.
+- Camera frames are resized and encoded in `src/lib/camera-frames.ts` so image capture stays isolated and independently testable.
