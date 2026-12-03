@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2, Info, Phone, PhoneOff, Pause, Play, MessageSquare, AudioLines, ImagePlus, Video } from "lucide-react";
+import { Mic, MicOff, Volume2, VolumeX, Send, Trash2, Settings, X, AlertTriangle, Loader2, Info, Phone, PhoneOff, Pause, Play, MessageSquare, AudioLines, ImagePlus, Video, Camera, SwitchCamera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useGeminiVoice } from "@/hooks/use-gemini-voice";
 import { voiceLanguages } from "@/lib/voice-languages";
@@ -209,11 +209,17 @@ function Home() {
       </section>
 
       {!textMode && <section className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-y-auto py-3 text-center">
+        <video ref={voice.videoPreview} autoPlay playsInline muted aria-label="Live camera preview" className={voice.videoEnabled ? "aspect-video w-full max-w-sm rounded-lg border border-primary/40 object-cover" : "hidden"} />
+        {voice.videoEnabled && <p className="-mt-2 text-xs text-primary/80">Live camera · {voice.cameraFacing === "user" ? "Front" : "Rear"} camera</p>}
         <p role="status" aria-live="polite" className="shrink-0 text-sm font-semibold text-primary">{voice.state === "idle" ? "Ready for conversation" : voice.state === "connecting" ? "Connecting…" : voice.state === "paused" ? "Conversation paused" : voice.muted ? "Microphone muted" : `${voice.state.charAt(0).toUpperCase()}${voice.state.slice(1)}…`}</p>
-        {!callActive ? <Button onClick={() => { stopSpeaking(); setSpeaking(false); void voice.start(); }} className="size-20 shrink-0 rounded-full neon-box" aria-label="Start voice conversation" title="Start voice conversation"><Phone className="size-8" /></Button> :
+        {!callActive ? <div className="flex shrink-0 items-center gap-3">
+          <Button onClick={() => { stopSpeaking(); setSpeaking(false); void voice.start(); }} className="size-20 rounded-full neon-box" aria-label="Start voice conversation" title="Start voice conversation"><Phone className="size-8" /></Button>
+          <Button onClick={() => { stopSpeaking(); setSpeaking(false); void voice.start(true); }} className={iconBtn} aria-label="Start live video call" title="Start live video call"><Camera className="size-5" /></Button>
+        </div> :
           <div className="flex shrink-0 items-center gap-3">
             <Button onClick={voice.toggleMute} aria-label={voice.muted ? "Unmute microphone" : "Mute microphone"} title={voice.muted ? "Unmute microphone" : "Mute microphone"} className={iconBtn}>{voice.muted ? <MicOff /> : <Mic />}</Button>
             <Button onClick={voice.togglePause} aria-label={voice.state === "paused" ? "Resume conversation" : "Stop speaking and pause"} title={voice.state === "paused" ? "Resume conversation" : "Stop speaking and pause"} className={iconBtn}>{voice.state === "paused" ? <Play /> : <Pause />}</Button>
+            {voice.videoEnabled && <Button onClick={() => void voice.switchCamera()} disabled={voice.cameraSwitching} aria-label={`Switch to ${voice.cameraFacing === "user" ? "rear" : "front"} camera`} title={`Switch to ${voice.cameraFacing === "user" ? "rear" : "front"} camera`} className={iconBtn}><SwitchCamera /></Button>}
             <Button onClick={voice.end} aria-label="End conversation" title="End conversation" className="size-11 rounded-full bg-destructive text-background"><PhoneOff /></Button>
           </div>}
         <p className="max-w-sm break-words text-base text-muted-foreground" aria-live="polite">{voice.caption}</p>

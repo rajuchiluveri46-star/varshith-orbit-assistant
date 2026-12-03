@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Session, LiveServerMessage } from '@google/genai';
 import { getVoiceCredential } from '@/lib/gemini.functions';
 import { pcmBase64, resampleVoice, voiceInstructions, voiceLanguages } from '@/lib/voice-languages';
+import { captureRealtimeVideoFrame } from '@/lib/camera-frames';
 
 type State = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'paused';
 
@@ -11,6 +12,9 @@ export function useGeminiVoice() {
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [caption, setCaption] = useState('');
+  const [videoEnabled, setVideoEnabled] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
+  const [cameraSwitching, setCameraSwitching] = useState(false);
   const session = useRef<Session | null>(null);
   const context = useRef<AudioContext | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -22,9 +26,28 @@ export function useGeminiVoice() {
   const revision = useRef(0);
   const active = useRef(false);
   const deadline = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const frameTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const videoPreview = useRef<HTMLVideoElement | null>(null);
+  const videoCallRef = useRef(false);
+  const cameraFacingRef = useRef<'user' | 'environment'>('user');
+  const switchingCameraRef = useRef(false);
   const captionRole = useRef('');
   const userTalking = useRef(false);
   const lastSpeech = useRef(0);
+
+  function sendVideoFrame(version: number) {
+    if (frameTimer.current) clearTimeout(frameTimer.current);
+    if (!active.current || paused.current || !videoCallRef.current || version !== revision.current || !session.current) return;
+    const preview = videoPreview.current;
+    if (preview && preview.readyState >= 2) {
+      const frame = captureRealtimeVideoFrame(preview);
+      if (frame) {
+        try { session.current.sendRealtimeInput({ video: frame }); }
+        catch { setError('Camera frames could not be sent. The video call is still active; try ending and starting a new call.'); }
+      }
+    }
+    frameTimer.current = setTimeout(() => sendVideoFrame(version), 1000);
+  }
 
   function silence() {
     for (const source of sources.current) { source.onended = null; try { source.stop(); } catch { /* already stopped */ } }
@@ -35,11 +58,16 @@ export function useGeminiVoice() {
     active.current = false; revision.current += 1;
     userTalking.current = false;
     if (deadline.current) clearTimeout(deadline.current);
+    if (frameTimer.current) clearTimeout(frameTimer.current);
     session.current?.close(); session.current = null;
     processor.current?.disconnect(); processor.current = null;
+    if (videoPreview.current) { videoPreview.current.pause(); videoPreview.current.srcObject = null; }
     stream.current?.getTracks().forEach((track) => track.stop()); stream.current = null;
     silence(); void context.current?.close(); context.current = null;
     paused.current = false; mutedRef.current = false;
+    videoCallRef.current = false; switchingCameraRef.current = false;
+    cameraFacingRef.current = 'user';
+    setVideoEnabled(false); setCameraFacing('user'); setCameraSwitching(false);
     setMuted(false); setState('idle');
   }
 
@@ -77,16 +105,30 @@ export function useGeminiVoice() {
     if (content.turnComplete) { captionRole.current = ''; if (!sources.current.size && !paused.current) setState('listening'); }
   }
 
-  async function start() {
+  async function start(videoCall = false) {
     if (active.current) return;
     setError(null); setCaption(''); captionRole.current = ''; setState('connecting'); active.current = true;
+    videoCallRef.current = videoCall;
+    setVideoEnabled(false);
+    if (videoCall) { cameraFacingRef.current = 'user'; setCameraFacing('user'); }
     const version = ++revision.current;
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access requires a supported browser and a secure HTTPS connection. Typing remains available.');
       const ac = new AudioContext(); context.current = ac; await ac.resume();
-      const media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      const media = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: videoCall ? { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15, max: 24 } } : false,
+      });
       if (version !== revision.current) { media.getTracks().forEach(t => t.stop()); return; }
       stream.current = media;
+      if (videoCall) {
+        if (!media.getVideoTracks().length) throw new Error('No camera was found. Connect a camera or start a voice-only conversation.');
+        const preview = videoPreview.current;
+        if (!preview) throw new Error('Camera preview could not start. Please try a supported browser.');
+        preview.srcObject = media;
+        await preview.play();
+        setVideoEnabled(true);
+      }
       let credential;
       try { credential = await getVoiceCredential({ data: { language } }); }
       catch { throw new Error('Could not reach the secure voice connection. Please try again later.'); }
@@ -124,6 +166,7 @@ export function useGeminiVoice() {
         }
       };
       setState('listening');
+      if (videoCall) sendVideoFrame(version);
       connected.sendClientContent({ turns: [{ role: 'user', parts: [{ text: 'Greet me briefly in my selected language and ask an opening question.' }] }], turnComplete: true });
       deadline.current = setTimeout(() => { end(); setError('This 19-minute voice session has ended. Start a fresh call to continue.'); }, 19 * 60 * 1000);
     } catch (failure: unknown) {
@@ -131,8 +174,41 @@ export function useGeminiVoice() {
       end();
       const name = failure instanceof Error ? failure.name : '';
       const message = failure instanceof Error ? failure.message : '';
-      const safe = /^(Google|Your Google|Add GOOGLE_API_KEY|Could not reach the secure|Microphone access|No microphone|The selected Gemini)/.test(message);
-      setError(name === 'NotAllowedError' ? 'Microphone permission was denied. Allow microphone access for this app in Android Settings → Apps → VARSHITH AI → Permissions (or in your browser’s site settings), then start a new call.' : name === 'NotFoundError' ? 'No microphone was found. Connect a microphone or use text chat.' : safe ? message : 'Could not start voice. Check microphone access and Google AI Studio free quota. Typing remains available.');
+      const safe = /^(Google|Your Google|Add GOOGLE_API_KEY|Could not reach the secure|Microphone access|No microphone|No camera|Camera preview|The selected Gemini)/.test(message);
+      setError(name === 'NotAllowedError' ? videoCall ? 'Camera and microphone permission was denied. Allow both permissions in this browser’s site settings, then start a new video call.' : 'Microphone permission was denied. Allow microphone access for this app in Android Settings → Apps → VARSHITH AI → Permissions (or in your browser’s site settings), then start a new call.' : name === 'NotFoundError' ? videoCall ? 'No camera or microphone was found. Connect both or start a voice-only conversation.' : 'No microphone was found. Connect a microphone or use text chat.' : safe ? message : 'Could not start voice. Check camera and microphone access, then try again. Typing remains available.');
+    }
+  }
+
+  async function switchCamera() {
+    if (!active.current || !videoCallRef.current || switchingCameraRef.current || !stream.current) return;
+    const nextFacing = cameraFacingRef.current === 'user' ? 'environment' : 'user';
+    switchingCameraRef.current = true;
+    setCameraSwitching(true);
+    let replacement: MediaStream | null = null;
+    try {
+      replacement = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: nextFacing }, width: { ideal: 640 }, height: { ideal: 480 } },
+      });
+      const track = replacement.getVideoTracks()[0];
+      if (!track) throw new Error('No camera track was returned.');
+      const current = stream.current;
+      if (!current) { track.stop(); return; }
+      for (const oldTrack of current.getVideoTracks()) { current.removeTrack(oldTrack); oldTrack.stop(); }
+      current.addTrack(track);
+      cameraFacingRef.current = nextFacing;
+      setCameraFacing(nextFacing);
+      if (videoPreview.current) {
+        videoPreview.current.srcObject = current;
+        await videoPreview.current.play();
+      }
+      replacement = null;
+    } catch {
+      setError('Could not switch camera. The call is still active; check that the other camera is available.');
+    } finally {
+      replacement?.getTracks().forEach(track => track.stop());
+      switchingCameraRef.current = false;
+      setCameraSwitching(false);
     }
   }
 
@@ -144,8 +220,8 @@ export function useGeminiVoice() {
 
   function togglePause() {
     paused.current = !paused.current;
-    if (paused.current) { silence(); if (userTalking.current) session.current?.sendRealtimeInput({ activityEnd: {} }); userTalking.current = false; setState('paused'); }
-    else { void context.current?.resume(); setState('listening'); }
+    if (paused.current) { if (frameTimer.current) clearTimeout(frameTimer.current); silence(); if (userTalking.current) session.current?.sendRealtimeInput({ activityEnd: {} }); userTalking.current = false; setState('paused'); }
+    else { void context.current?.resume(); setState('listening'); if (videoCallRef.current) sendVideoFrame(revision.current); }
     stream.current?.getAudioTracks().forEach(t => { t.enabled = !mutedRef.current && !paused.current; });
   }
 
@@ -161,5 +237,5 @@ export function useGeminiVoice() {
     return () => { document.removeEventListener('visibilitychange', hide); end(); };
   }, []);
 
-  return { state, language, muted, error, caption, start, end, toggleMute, togglePause, changeLanguage };
+  return { state, language, muted, error, caption, videoEnabled, cameraFacing, cameraSwitching, videoPreview, start, end, toggleMute, togglePause, switchCamera, changeLanguage };
 }
