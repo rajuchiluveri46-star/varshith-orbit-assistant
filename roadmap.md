@@ -1,4 +1,6 @@
 # VARSHITH AI upgrade
+- [ ] Create a Capacitor Android wrapper around the existing hosted web app and implement MediaStore image/video saving with least-privilege permissions.
+- [ ] Document Android project setup, APK build/signing, installation, and physical-device verification steps.
 - [ ] Add real-time camera input to the existing Gemini Live voice call without changing the lobby.
 - [ ] Hold actual photo/video generation until the user explicitly approves any paid model; do not add edit placeholders.
 - [ ] Support browser-mediated saving for real media outputs; direct Android Gallery folders require the native wrapper source.

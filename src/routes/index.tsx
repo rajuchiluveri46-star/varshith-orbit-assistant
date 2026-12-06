@@ -26,15 +26,15 @@ export const Route = createFileRoute("/")({
 const uid = () => Math.random().toString(36).slice(2);
 const SESSION_KEY = "varshith-chat";
 
-function Core({ state }: { state: "idle" | "thinking" | "listening" | "speaking" }) {
+function Core({ state, compact = false }: { state: "idle" | "thinking" | "listening" | "speaking"; compact?: boolean }) {
   const active = state !== "idle";
   return (
-    <div className="relative mx-auto size-28 sm:size-36">
+    <div className={`relative mx-auto ${compact ? "size-16" : "size-28 sm:size-36"}`}>
       <div className="absolute inset-0 rounded-full border-2 border-dashed border-primary/60 animate-spin-slow" />
-      <div className="absolute inset-3 rounded-full border border-glow/70 border-t-transparent animate-spin-rev" />
-      <div className="absolute inset-6 rounded-full border-2 border-primary/40 border-b-transparent animate-spin-slow" />
+      <div className={`absolute ${compact ? "inset-2" : "inset-3"} rounded-full border border-glow/70 border-t-transparent animate-spin-rev`} />
+      <div className={`absolute ${compact ? "inset-4" : "inset-6"} rounded-full border-2 border-primary/40 border-b-transparent animate-spin-slow`} />
       <div
-        className={`absolute inset-9 rounded-full bg-primary neon-box ${active ? "animate-core-fast" : "animate-core"}`}
+        className={`absolute ${compact ? "inset-5" : "inset-9"} rounded-full bg-primary neon-box ${active ? "animate-core-fast" : "animate-core"}`}
         style={{ background: "radial-gradient(circle, var(--foreground), var(--primary) 45%, var(--glow))" }}
       />
     </div>
@@ -199,17 +199,17 @@ function Home() {
         </Button>
       </div>
 
-      <section className="py-4 text-center">
-        <Core state={coreState} />
-        <h1 className="mt-4 font-display text-3xl font-black tracking-[0.2em] neon-text sm:text-4xl">VARSHITH AI</h1>
+      <section className={`${voice.videoEnabled ? "py-1" : "py-4"} text-center`}>
+        <Core state={coreState} compact={voice.videoEnabled} />
+        <h1 className={`font-display font-black tracking-[0.2em] neon-text ${voice.videoEnabled ? "mt-1 text-xl" : "mt-4 text-3xl sm:text-4xl"}`}>VARSHITH AI</h1>
         <p className="mt-1 text-sm tracking-widest text-muted-foreground uppercase">Your Personal AI Assistant</p>
         <p className="mt-1 h-4 text-xs text-primary/80">
           {coreState === "thinking" ? "Processing…" : coreState === "listening" ? "Listening…" : coreState === "speaking" ? "Speaking…" : ""}
         </p>
       </section>
 
-      {!textMode && <section className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-y-auto py-3 text-center">
-        <video ref={voice.videoPreview} autoPlay playsInline muted aria-label="Live camera preview" className={voice.videoEnabled ? "aspect-video w-full max-w-sm rounded-lg border border-primary/40 object-cover" : "hidden"} />
+      {!textMode && <section className={`flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto text-center ${voice.videoEnabled ? "gap-2 py-1" : "gap-4 py-3"}`}>
+        <video ref={voice.videoPreview} autoPlay playsInline muted aria-label="Live camera preview" className={voice.videoEnabled ? "aspect-video max-h-32 w-full max-w-xs rounded-lg border border-primary/40 object-cover" : "hidden"} />
         {voice.videoEnabled && <p className="-mt-2 text-xs text-primary/80">Live camera · {voice.cameraFacing === "user" ? "Front" : "Rear"} camera</p>}
         <p role="status" aria-live="polite" className="shrink-0 text-sm font-semibold text-primary">{voice.state === "idle" ? "Ready for conversation" : voice.state === "connecting" ? "Connecting…" : voice.state === "paused" ? "Conversation paused" : voice.muted ? "Microphone muted" : `${voice.state.charAt(0).toUpperCase()}${voice.state.slice(1)}…`}</p>
         {!callActive ? <div className="flex shrink-0 items-center gap-3">
