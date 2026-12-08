@@ -1,6 +1,20 @@
 import { createStart, createCsrfMiddleware, createMiddleware } from "@tanstack/react-start";
 
 import { renderErrorPage } from "./lib/error-page";
+import { createCapacitorServerFnFetch } from "./lib/capacitor-server-fetch";
+
+const serverFnFetch = createCapacitorServerFnFetch({
+  serverOrigin: "https://varshith-orbit-assistant.lovable.app",
+  isNative: async () => {
+    if (typeof window === "undefined") return false;
+    const { Capacitor } = await import("@capacitor/core");
+    return Capacitor.isNativePlatform();
+  },
+  nativeRequest: async (options) => {
+    const { CapacitorHttp } = await import("@capacitor/core");
+    return CapacitorHttp.request(options);
+  },
+});
 
 const errorMiddleware = createMiddleware().server(async ({ next }) => {
   try {
@@ -26,4 +40,5 @@ const csrfMiddleware = createCsrfMiddleware({
 
 export const startInstance = createStart(() => ({
   requestMiddleware: [errorMiddleware, csrfMiddleware],
+  serverFns: { fetch: serverFnFetch },
 }));
