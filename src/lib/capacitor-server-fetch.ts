@@ -22,12 +22,12 @@ export function createCapacitorServerFnFetch({
     if (!(await isNative())) return (browserFetch ?? fetch)(input, init);
 
     const requestInit = init ?? {};
-    const body = requestInit.body ?? (request ? await request.clone().text() : undefined);
-    if (body != null && typeof body !== "string") {
+    const requestBody = requestInit.body ?? (request?.body ? await request.clone().text() : undefined);
+    if (requestBody != null && typeof requestBody !== "string") {
       throw new Error("This Android connection only accepts the app's serialized server requests.");
     }
 
-    const inputUrl = request ? request.url : input instanceof URL ? input.href : input;
+    const inputUrl = input instanceof URL ? input.href : typeof input === "string" ? input : input.url;
     const requestUrl = new URL(inputUrl, allowedOrigin);
     if (requestUrl.origin !== allowedOrigin) {
       throw new Error("The Android app can only contact its configured VARSHITH AI server.");
@@ -45,9 +45,9 @@ export function createCapacitorServerFnFetch({
       method: requestInit.method ?? request?.method ?? "GET",
       headers: requestHeaders,
       responseType: "text",
-      ...(typeof body === "string" ? { data: body } : {}),
+      ...(typeof requestBody === "string" ? { data: requestBody } : {}),
     });
-    const body = response.status === 204 || response.status === 205 || response.status === 304
+    const responseBody = response.status === 204 || response.status === 205 || response.status === 304
       ? null
       : typeof response.data === "string"
         ? response.data
@@ -55,6 +55,6 @@ export function createCapacitorServerFnFetch({
           ? ""
           : JSON.stringify(response.data) ?? "";
 
-    return new Response(body, { status: response.status, headers: response.headers });
+    return new Response(responseBody, { status: response.status, headers: response.headers });
   };
 }
